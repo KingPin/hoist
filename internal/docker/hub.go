@@ -20,23 +20,32 @@ var hubTag = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_.-]*(:[
 
 var ghcrTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_.-]*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
 
+var errRegistryLimited = errors.New("registry rate limit reached")
+
 // Docker CLI can resolve every child of a multi-platform index. Fetch only the
 // running platform on supported registries. Any miss falls back to Docker.
 func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string) {
 	// Registry and token origins are fixed. Never follow a server-supplied realm.
-	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "https://registry-1.docker.io"
+	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "registry-1.docker.io"
 	ref, pin, pinned := strings.Cut(s.Image, "@")
 	if pinned && !sha256Digest.MatchString(pin) {
 		return "", "unsupported image digest"
 	}
-	ref, ghcr := strings.CutPrefix(ref, "ghcr.io/")
-	if ghcr {
-		if !ghcrTag.MatchString(ref) {
+	host, path, qualified := strings.Cut(ref, "/")
+	switch {
+	case host == "ghcr.io" && qualified:
+		if !ghcrTag.MatchString(path) {
 			return "", "unsupported image reference"
 		}
-		label, tokenURL, registry = "GHCR HTTPS", "https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"
-	} else {
-		if host, _, ok := strings.Cut(ref, "/"); ok && host != "docker.io" && (host == "localhost" || strings.ContainsAny(host, ".:")) {
+		ref, label, tokenURL, registry = path, "GHCR HTTPS", "https://ghcr.io/token?service=ghcr.io", "ghcr.io"
+	case host == "docker.stirlingpdf.com" && qualified:
+		// This registry uses Docker Hub's token service, always anonymously.
+		if !strings.HasPrefix(path, "stirlingtools/") || !hubTag.MatchString(path) {
+			return "", "unsupported image reference"
+		}
+		ref, label, registry = path, "Stirling PDF HTTPS", "docker.stirlingpdf.com"
+	default:
+		if qualified && host != "docker.io" && (host == "localhost" || strings.ContainsAny(host, ".:")) {
 			return "", "unsupported registry"
 		}
 		ref = strings.TrimPrefix(ref, "docker.io/")
@@ -49,7 +58,7 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 			return "", name + " configured"
 		}
 	}
-	basic, reason := registryAuth(ghcr)
+	basic, reason := registryAuth(registry)
 	if reason != "" {
 		return "", reason
 	}
@@ -89,6 +98,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		Token       string
 		AccessToken string `json:"access_token"`
 	}
+	if errors.Is(err, errRegistryLimited) {
+		return "", errRegistryLimited.Error()
+	}
 	if err != nil || json.Unmarshal(body, &auth) != nil {
 		return "", "token request failed"
 	}
@@ -103,7 +115,7 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		if digest != "" {
 			key = digest
 		}
-		b, err := registryGet(ctx, registry+"/v2/"+repo+"/manifests/"+key, "Bearer "+auth.Token)
+		b, err := registryGet(ctx, "https://"+registry+"/v2/"+repo+"/manifests/"+key, "Bearer "+auth.Token)
 		if err != nil {
 			return manifest{}, err
 		}
@@ -112,6 +124,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		}
 		return parseManifest(b)
 	})
+	if errors.Is(err, errRegistryLimited) {
+		return "", errRegistryLimited.Error()
+	}
 	if err != nil {
 		return "", "manifest or platform lookup failed"
 	}
@@ -135,6 +150,9 @@ func registryGet(ctx context.Context, endpoint, authorization string) ([]byte, e
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return nil, errRegistryLimited
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New("registry lookup unavailable")
 	}

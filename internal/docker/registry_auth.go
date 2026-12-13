@@ -12,10 +12,10 @@ import (
 
 // Only Docker's exact registry keys can supply credentials. In particular,
 // never match a hostname substring, path-scoped credential or alternate port.
-func registryKey(key string, ghcr bool) bool {
+func registryKey(key, registry string) bool {
 	key = strings.TrimSuffix(strings.TrimPrefix(key, "https://"), "/")
-	if ghcr {
-		return key == "ghcr.io"
+	if registry != "registry-1.docker.io" {
+		return key == registry
 	}
 	switch key {
 	case "index.docker.io/v1", "index.docker.io", "docker.io", "registry-1.docker.io":
@@ -25,17 +25,17 @@ func registryKey(key string, ghcr bool) bool {
 }
 
 // A nonstandard key for the target host may have Docker-specific scope.
-func registryHost(key string, ghcr bool) bool {
+func registryHost(key, registry string) bool {
 	key = strings.ToLower(key)
 	if _, rest, ok := strings.Cut(key, "://"); ok {
 		key = rest
 	}
 	host, _, _ := strings.Cut(key, "/")
-	return registryKey(host, ghcr)
+	return registryKey(strings.TrimSuffix(strings.TrimSuffix(host, ":443"), "."), registry)
 }
 
 // Reasons are shown in verbose output. Never expose config values or parse errors.
-func registryAuth(ghcr bool) (authorization, reason string) {
+func registryAuth(registry string) (authorization, reason string) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return "", "Docker home unavailable"
@@ -71,16 +71,19 @@ func registryAuth(ghcr bool) (authorization, reason string) {
 		return "", "Docker credential store"
 	}
 	for key := range cfg.CredHelpers {
-		if registryHost(key, ghcr) {
+		if registryHost(key, registry) {
 			return "", "registry credential helper"
 		}
 	}
 	for key, raw := range cfg.Auths {
-		if !registryKey(key, ghcr) {
-			if registryHost(key, ghcr) {
+		if !registryKey(key, registry) {
+			if registryHost(key, registry) {
 				return "", "unsupported registry credential key"
 			}
 			continue
+		}
+		if registry != "registry-1.docker.io" && registry != "ghcr.io" {
+			return "", "custom registry credentials"
 		}
 		if authorization != "" {
 			return "", "ambiguous registry credentials"

@@ -66,6 +66,9 @@ esac`)
 			if mode == "denied" {
 				return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 			}
+			if mode == "limited-token" {
+				return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
+			}
 			service := "registry.docker.io"
 			if authHost == "ghcr.io" {
 				service = "ghcr.io"
@@ -83,6 +86,9 @@ esac`)
 			}
 			if mode == "redirect" {
 				return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{"https://other.invalid/"}}, Body: http.NoBody}, nil
+			}
+			if mode == "limited-index" {
+				return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
 			}
 			body = index
 			if mode == "bad-index" {
@@ -175,6 +181,28 @@ esac`)
 	authHost, registry, scope, imageTag = "auth.docker.io", "registry-1.docker.io", "demo/app", "latest"
 	mode, wantBasic = "ok", "Basic dTpo"
 	check("demo/app", newID, "Docker Hub HTTPS · authenticated")
+	// A Docker Hub login must not be used to obtain this registry's token.
+	const stirling = "docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest-fat"
+	registry, scope, imageTag, wantBasic = "docker.stirlingpdf.com", "stirlingtools/stirling-pdf", "latest-fat", ""
+	check(stirling, newID, "Stirling PDF HTTPS · anonymous")
+	for _, mode = range []string{"limited-token", "limited-index"} {
+		check(stirling, oldID, "Stirling PDF HTTPS · anonymous,Docker CLI · registry rate limit reached")
+	}
+	mode = "redirect"
+	check(stirling, oldID, "Stirling PDF HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
+	mode, calls = "ok", 0
+	check("docker.stirlingpdf.com/private/app", oldID, "Docker CLI · unsupported image reference")
+	check("docker.stirlingpdf.com.evil/stirlingtools/app", oldID, "Docker CLI · unsupported registry")
+	setConfig(`{"auths":{"docker.stirlingpdf.com":{"auth":"dTpo"}}}`)
+	check(stirling, oldID, "Docker CLI · custom registry credentials")
+	setConfig(`{"auths":{"https://Docker.StirlingPDF.com:443/v1/":{"auth":"dTpo"}}}`)
+	check(stirling, oldID, "Docker CLI · unsupported registry credential key")
+	setConfig(`{"credHelpers":{"docker.stirlingpdf.com":"helper"}}`)
+	check(stirling, oldID, "Docker CLI · registry credential helper")
+	if calls != 0 {
+		t.Fatal("unexpected direct requests for unsupported origins, namespaces or credentials")
+	}
+	registry, scope, imageTag = "registry-1.docker.io", "demo/app", "latest"
 	setConfig(`{"auths":{"ghcr.io":{"auth":"dTpn"},"docker.io.example":{"auth":"dTpo"}},"credHelpers":{"private.invalid":"helper"}}`)
 	wantBasic = ""
 	check("demo/app", newID, "Docker Hub HTTPS · anonymous")
