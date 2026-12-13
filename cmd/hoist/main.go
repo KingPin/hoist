@@ -109,11 +109,16 @@ func printFailure(err error, rendered bool) {
 	fmt.Fprintln(os.Stderr, err)
 }
 
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 func execute(ctx context.Context, client docker.Client, opts config.Options) error {
 	cfg := opts.Runtime()
-	info, _ := os.Stdout.Stat()
 	_, disabled := os.LookupEnv("NO_COLOR")
-	u := &output{cfg: cfg, start: time.Now(), color: !cfg.NoColor && !disabled && info != nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"}
+	color := !cfg.NoColor && !disabled && os.Getenv("TERM") != "dumb"
+	u := &output{cfg: cfg, start: time.Now(), color: color && isTerminal(os.Stdout), errorColor: color && isTerminal(os.Stderr)}
 	if u.color {
 		u.terminal = os.Stdout
 	}
