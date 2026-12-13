@@ -40,7 +40,7 @@ func (c Client) Check(ctx context.Context, s Service, authfile string) (string, 
 		return "", errors.New("invalid local image or service identity")
 	}
 	if authfile == "" && (c.Binary == "docker" || c.Binary == "") {
-		if id := c.checkHub(ctx, s); id != "" {
+		if id := c.checkAnonymous(ctx, s); id != "" {
 			return id, nil
 		}
 	}

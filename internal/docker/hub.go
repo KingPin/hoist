@@ -16,15 +16,27 @@ import (
 	"time"
 )
 
-// Only unambiguous Docker Hub tags. Leave pins, registry hosts and ports to Docker.
+// Leave pins, unknown registries and ports to Docker.
 var hubTag = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
 
+var ghcrTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_.-]*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
+
 // Docker CLI can resolve every child of a multi-platform index. Fetch only the
-// running platform on anonymous Hub lookups. Any miss falls back to Docker.
-func (c Client) checkHub(ctx context.Context, s Service) string {
-	ref := strings.TrimPrefix(s.Image, "docker.io/")
-	if !hubTag.MatchString(ref) || strings.HasPrefix(ref, "localhost/") || sha256Digest.MatchString(ref) {
-		return ""
+// running platform on anonymous lookups. Any miss falls back to Docker.
+func (c Client) checkAnonymous(ctx context.Context, s Service) string {
+	// Registry and token origins are fixed. Never follow a server-supplied realm.
+	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "https://registry-1.docker.io"
+	ref, ghcr := strings.CutPrefix(s.Image, "ghcr.io/")
+	if ghcr {
+		if !ghcrTag.MatchString(ref) {
+			return ""
+		}
+		label, tokenURL, registry = "GHCR HTTPS", "https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"
+	} else {
+		ref = strings.TrimPrefix(ref, "docker.io/")
+		if !hubTag.MatchString(ref) || strings.HasPrefix(ref, "localhost/") || sha256Digest.MatchString(ref) {
+			return ""
+		}
 	}
 	for _, name := range []string{"DOCKER_CONFIG", "DOCKER_AUTH_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT"} {
 		if os.Getenv(name) != "" {
@@ -57,10 +69,10 @@ func (c Client) checkHub(ctx context.Context, s Service) string {
 		repo = "library/" + repo
 	}
 	if c.OnCheck != nil {
-		c.OnCheck(s, "Docker Hub HTTPS")
+		c.OnCheck(s, label)
 	}
 	scope := url.QueryEscape("repository:" + repo + ":pull")
-	body, err := hubGet(ctx, "https://auth.docker.io/token?service=registry.docker.io&scope="+scope, "")
+	body, err := registryGet(ctx, tokenURL+"&scope="+scope, "")
 	var auth struct{ Token string }
 	if err != nil || json.Unmarshal(body, &auth) != nil || auth.Token == "" {
 		return ""
@@ -70,7 +82,7 @@ func (c Client) checkHub(ctx context.Context, s Service) string {
 		if digest != "" {
 			key = digest
 		}
-		b, err := hubGet(ctx, "https://registry-1.docker.io/v2/"+repo+"/manifests/"+key, auth.Token)
+		b, err := registryGet(ctx, registry+"/v2/"+repo+"/manifests/"+key, auth.Token)
 		if err != nil {
 			return manifest{}, err
 		}
@@ -82,7 +94,7 @@ func (c Client) checkHub(ctx context.Context, s Service) string {
 	return id
 }
 
-func hubGet(ctx context.Context, endpoint, token string) ([]byte, error) {
+func registryGet(ctx context.Context, endpoint, token string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -98,12 +110,12 @@ func hubGet(ctx context.Context, endpoint, token string) ([]byte, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("Docker Hub lookup unavailable")
+		return nil, errors.New("registry lookup unavailable")
 	}
 	const limit = 2 << 20
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(b) > limit {
-		return nil, errors.New("invalid Docker Hub response")
+		return nil, errors.New("invalid registry response")
 	}
 	return b, nil
 }
