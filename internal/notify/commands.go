@@ -87,9 +87,14 @@ func Pending(dir string) ([]PendingInfo, error) {
 
 // Retry uses current routes to resolve saved destinations without adding new events.
 func Retry(ctx context.Context, cfg map[string]string, events []Event) (int, error) {
+	report, err := RetryReport(ctx, cfg, events)
+	return report.Notified, err
+}
+
+func RetryReport(ctx context.Context, cfg map[string]string, events []Event) (Report, error) {
 	routes := make([]Event, len(events))
 	for i, e := range events {
 		routes[i] = Event{Key: e.Key, Labels: e.Labels}
 	}
-	return DeliverCount(ctx, cfg, routes)
+	return DeliverReport(ctx, cfg, routes)
 }

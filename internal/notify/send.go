@@ -142,11 +142,27 @@ func Cached(cfg map[string]string, e Event) string {
 }
 
 func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (int, error) {
+	r, err := DeliverReport(ctx, cfg, events)
+	return r.Notified, err
+}
+
+// Delivered and Pending count individual channel events. Notified counts
+// services whose last outstanding event was acknowledged during this run.
+type Report struct {
+	Delivered   int      `json:"delivered"`
+	Pending     int      `json:"pending"`
+	Notified    int      `json:"notified"`
+	RateLimited []string `json:"rate_limited"`
+}
+
+func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (Report, error) {
+	report := Report{RateLimited: []string{}}
 	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
 	j, err := readJournal(cfg["CACHE_LOCATION"])
 	if err != nil {
-		return 0, err
+		return report, err
 	}
+	report.Pending = len(j.Pending)
 	if j.Last == nil {
 		j.Last = map[string]string{}
 	}
@@ -161,7 +177,7 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	}
 	policy, err := parsePolicy(cfg)
 	if err != nil {
-		return 0, err
+		return report, err
 	}
 	routes := map[string]destination{}
 	changed := false
@@ -177,9 +193,10 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	}
 	if changed {
 		if err := j.save(path); err != nil {
-			return 0, err
+			return report, err
 		}
 	}
+	report.Pending = len(j.Pending)
 	groups := map[string][]pending{}
 	var order []string
 	latest := map[string]string{}
@@ -226,8 +243,10 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 		}
 		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
 		if err := j.save(path); err != nil {
-			return 0, err
+			return report, err
 		}
+		report.Delivered += len(batch)
+		report.Pending = len(j.Pending)
 	}
 	for _, p := range j.Pending {
 		delete(completed, p.Service)
@@ -237,10 +256,11 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 			j.Digest[k] = v
 		}
 		if err := j.save(path); err != nil {
-			return 0, err
+			return report, err
 		}
 	}
-	return len(completed), errors.Join(errs...)
+	report.Notified = len(completed)
+	return report, errors.Join(errs...)
 }
 
 func request(ctx context.Context, seconds int, method, endpoint string, body []byte, headers http.Header) error {
