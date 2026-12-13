@@ -134,3 +134,19 @@ esac`)
 		t.Fatalf("wrong platform: %+v %v", got, err)
 	}
 }
+
+func TestRejectReplacedReplica(t *testing.T) {
+	s := service(t)
+	c := fake(t, strings.Replace(fakeCompose, "echo aaa;;", "echo ${REPLICA:-aaa};;", 1))
+	ctx := context.Background()
+	if err := c.Preflight(ctx, &s); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REPLICA", "bbb")
+	if err := c.Deploy(ctx, s, Image{ID: "new"}); err == nil {
+		t.Fatal("accepted concurrent change")
+	}
+	if _, err := os.Stat(filepath.Join(s.WorkDir, "override")); !os.IsNotExist(err) {
+		t.Fatal("ran up after changed replica")
+	}
+}

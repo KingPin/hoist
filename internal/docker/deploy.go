@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+var ErrDrift = errors.New("project changed or cannot be verified before deployment")
 var ErrUnhealthy = errors.New("replica exited or unhealthy")
 
 func (c Client) compose(ctx context.Context, s Service, img string, cmd ...string) ([]byte, error) {
@@ -93,7 +94,14 @@ func (c Client) Preflight(ctx context.Context, s *Service) error {
 	if old.ID != s.Current.ID {
 		return errors.New("previous image unavailable")
 	}
-	ids, err := c.ids(ctx, *s)
+	if err := c.verifyIDs(ctx, *s); err != nil {
+		return err
+	}
+	s.prepared = true
+	return nil
+}
+func (c Client) verifyIDs(ctx context.Context, s Service) error {
+	ids, err := c.ids(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -107,7 +115,6 @@ func (c Client) Preflight(ctx context.Context, s *Service) error {
 		}
 		delete(expected, id)
 	}
-	s.prepared = true
 	return nil
 }
 
@@ -154,7 +161,13 @@ func (c Client) Deploy(ctx context.Context, s Service, img Image) error {
 		return errors.New("deployment requires service preflight and image ID")
 	}
 	if err := c.checkConfig(ctx, s); err != nil {
-		return err
+		return errors.Join(ErrDrift, err)
+	}
+	// A rollback may need to replace partially recreated containers.
+	if img.ID != s.Current.ID {
+		if err := c.verifyIDs(ctx, s); err != nil {
+			return errors.Join(ErrDrift, err)
+		}
 	}
 	if _, err := c.compose(ctx, s, img.ID, "up", "-d", "--no-deps", "--pull", "never", "--no-build", "--scale", fmt.Sprintf("%s=%d", s.Name, len(s.Replicas)), s.Name); err != nil {
 		return err
