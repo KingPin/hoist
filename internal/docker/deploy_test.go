@@ -17,7 +17,7 @@ case "$*" in
  "compose "*"ps --all -q web") echo aaa;;
  "image inspect "*) echo '[{"Id":"'${IMG:-old}'","Config":{"Labels":{"org.opencontainers.image.version":"1.2.0"}}}]';;
  "inspect aaa") echo '[{"Id":"aaa","Name":"/web-1","Image":"'${ACTUAL:-old}'","Config":{"Image":"app:latest","Labels":{"com.docker.compose.project":"one","com.docker.compose.service":"web"}},"State":{"Status":"running","Health":{"Status":"'${HEALTH:-healthy}'"}}}]';;
- "pull --platform linux/amd64 app:latest") exit 0;;
+ "pull --platform linux/amd64 app:latest") echo Digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;;
  "compose "*"up "*)
  [ "$*" = "compose --project-directory $PWD -p one -f $PWD/base.yml -f $PWD/other.yml -f - up -d --no-deps --pull never --no-build --scale web=1 web" ]
  cat > "$PWD/override";;
@@ -122,8 +122,8 @@ func TestIsolatedCredentials(t *testing.T) {
 func TestPlatformInspect(t *testing.T) {
 	c := fake(t, `
 case "$*" in
-"pull --platform linux/arm64 app:latest") exit 0;;
-"image inspect --platform linux/arm64 app:latest") echo '[{"Id":"arm-image"}]';;
+"pull --platform linux/arm64 app:latest") echo Digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;;
+"image inspect --platform linux/arm64 app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") echo '[{"Id":"arm-image"}]';;
 *) exit 1;;
 esac`)
 	s := service(t)

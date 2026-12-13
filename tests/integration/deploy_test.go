@@ -36,7 +36,7 @@ func TestPinnedDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := fmt.Sprintf("hoist%d", time.Now().UnixNano())
-	tag := name + ":mutable"
+	tag := "alpine:3.21"
 	t.Setenv("HOIST_TEST_IMAGE", tag)
 	client := docker.Client{}
 	run := func(args ...string) string {
@@ -55,14 +55,12 @@ func TestPinnedDeploy(t *testing.T) {
 			}
 		})
 	}
-	run("pull", "alpine:3.21")
-	original := run("image", "inspect", "-f", "{{.Id}}", "alpine:3.21")
-	run("tag", original, tag)
-	base := run("create", original, "true")
+	run("pull", tag)
+	base := run("create", tag, "true")
 	cleanup("rm", base)
-	candidate := run("commit", "--change", "LABEL org.opencontainers.image.version=2.0.0", base, name+":candidate")
-	cleanup("image", "rm", name+":candidate")
-	cleanup("image", "rm", tag)
+	original := run("commit", "--change", "LABEL org.opencontainers.image.version=1.0.0", base, name+":old")
+	cleanup("image", "rm", name+":old")
+	run("tag", original, tag)
 	for _, project := range []string{name, name + "b"} {
 		args := []string{"compose", "-p", project, "-f", filepath.Join(dir, "compose.yaml"), "-f", filepath.Join(dir, "override.yaml")}
 		cleanup(append(args, "down", "--timeout", "1")...)
@@ -87,12 +85,16 @@ func TestPinnedDeploy(t *testing.T) {
 	if len(s.Replicas) != 2 || len(s.Files) != 2 {
 		t.Fatal("did not preserve project identity")
 	}
-	run("tag", candidate, tag)
 	if err = client.Preflight(ctx, &s); err != nil {
 		t.Fatal(err)
 	}
+	img, err := client.Pull(ctx, s, "")
+	if err != nil || img.ID == original {
+		t.Fatalf("expected fresh remote image, got %+v %v", img, err)
+	}
+	candidate := img.ID
 	run("tag", original, tag)
-	if err = client.Deploy(ctx, s, docker.Image{ID: candidate}); err != nil {
+	if err = client.Deploy(ctx, s, img); err != nil {
 		t.Fatal(err)
 	}
 	if err = client.WaitHealthy(ctx, s, time.Second); err != nil {

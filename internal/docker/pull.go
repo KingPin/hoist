@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -83,6 +84,36 @@ func authConfig(dir, path string) error {
 	return os.WriteFile(filepath.Join(dir, "config.json"), data, 0600)
 }
 
+var sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// Inspect the registry manifest Docker just pulled. The original tag can
+// already point somewhere else by the time the pull process exits.
+func pulledReference(image string, output []byte) (string, error) {
+	var digest string
+	for _, line := range strings.Split(string(output), "\n") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), "Digest:")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if digest != "" || !sha256Digest.MatchString(value) {
+			return "", errors.New("invalid or ambiguous Docker pull digest")
+		}
+		digest = value
+	}
+	if digest == "" {
+		return "", errors.New("Docker pull reported no digest")
+	}
+	repo, pin, pinned := strings.Cut(image, "@")
+	if pinned && pin != digest {
+		return "", errors.New("pulled digest differs from image pin")
+	}
+	if i := strings.LastIndexByte(repo, ':'); i > strings.LastIndexByte(repo, '/') {
+		repo = repo[:i]
+	}
+	return repo + "@" + digest, nil
+}
+
 func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, error) {
 	if !s.prepared {
 		return Image{}, errors.New("pull requires preflight")
@@ -103,8 +134,13 @@ func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, er
 	if s.Platform != "" {
 		args = append(args, "--platform", s.Platform)
 	}
-	if _, err := c.command(ctx, "", nil, append(args, s.Image)...); err != nil {
+	output, err := c.command(ctx, "", nil, append(args, s.Image)...)
+	if err != nil {
 		return Image{}, err
 	}
-	return c.inspectImage(ctx, s.Image, s.Platform)
+	ref, err := pulledReference(s.Image, output)
+	if err != nil {
+		return Image{}, err
+	}
+	return c.inspectImage(ctx, ref, s.Platform)
 }
