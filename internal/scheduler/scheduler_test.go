@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,15 @@ func TestSchedule(t *testing.T) {
 		o[key] = before
 	}
 }
+
 func TestUserSchedule(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		err := Run(context.Background(), map[string]string{"CRON": "install"})
+		if err == nil || !strings.Contains(err.Error(), "launchd") {
+			t.Fatalf("expected launchd instructions, got %v", err)
+		}
+		return
+	}
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
@@ -53,7 +62,7 @@ func TestUserSchedule(t *testing.T) {
 	check("install", true)
 	check("status", true)
 	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	if !strings.Contains(string(calls), "--user enable --now hoist.timer") {
+	if !strings.Contains(string(calls), "--user enable --now hoist.timer") || !strings.Contains(string(calls), "--user show hoist.timer") {
 		t.Fatal(string(calls))
 	}
 	check("remove", true)
@@ -75,6 +84,7 @@ func TestCronBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestMissingBus(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
