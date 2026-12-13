@@ -123,3 +123,23 @@ func TestKilledHookAndStoppedService(t *testing.T) {
 		t.Error("missing stopped service did not block update", err)
 	}
 }
+
+type badRecovery struct{ *fake }
+
+func (f badRecovery) WaitHealthy(_ context.Context, _ docker.Service, _ time.Duration, img docker.Image) error {
+	if img.ID == "new" {
+		return docker.ErrUnhealthy
+	}
+	return errors.New("unhealthy old replica")
+}
+
+func TestRollbackFailure(t *testing.T) {
+	f, o := fixture(t)
+	rows, err := Run(context.Background(), badRecovery{f}, o)
+	if err == nil || rows[0].Recovery != "rollback_failed" || rows[1].Status != "group_aborted" {
+		t.Fatal(rows, err)
+	}
+	if _, err = Run(context.Background(), f, o); err == nil || f.deploys.Load() != 2 {
+		t.Fatal("unverified recovery was ignored")
+	}
+}
