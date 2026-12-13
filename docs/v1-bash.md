@@ -1,6 +1,6 @@
 # Hoist v1 Bash reference
 
-This guide is for the legacy Bash release. For the Go candidate, see the [v2 quick start](../README.md).
+This guide is for the legacy Bash release. For the Go release, see the [v2 quick start](../README.md).
 
 Automatically update or notify about Docker Compose container image updates.
 
@@ -55,19 +55,12 @@ Global webhooks fire for any container with `update` or `notify` enabled that ha
 
 ## Installation
 
-**One-line install** (latest release):
+The default installer selects Go v2. To install Bash v1.9.2, review the installer and pin the script release explicitly. Use a separate installation directory if you also have Go installed.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KingPin/hoist/master/install.sh | bash
-```
-
-> ⚠️ **Always inspect scripts before piping to a shell.** Review first:
-> `curl -fsSL https://raw.githubusercontent.com/KingPin/hoist/master/install.sh | less`
-
-Pin a specific version:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/KingPin/hoist/master/install.sh | HOIST_VERSION=v1.9.2 bash
+curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0/install.sh
+less install.sh
+HOIST_VERSION=v1.9.2 bash install.sh
 ```
 
 Override paths (e.g. install per-user without sudo):

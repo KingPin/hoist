@@ -3,7 +3,7 @@
 setup(){
  unset HOIST_CONFIG HOIST_TEST_ASSET
  export INSTALL_DIR="$BATS_TEST_TMPDIR/bin" CONFIG_DIR="$BATS_TEST_TMPDIR/etc"
- export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.0.0-rc.7
+ export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.0.0
  mkdir "$INSTALL_DIR" "$CONFIG_DIR"
  export PATH="$INSTALL_DIR:$PATH"
  cat >"$INSTALL_DIR/curl" <<'CURL'
@@ -96,8 +96,8 @@ CURL
  [ ! -e "$CONFIG_DIR/hoist.conf" ]
 }
 
-@test "real Go candidate validates legacy config before a simulated schedule upgrade and rollback" {
- [[ -n ${HOIST_BIN:-} ]] || skip "set HOIST_BIN to the built Go candidate"
+@test "real Go binary validates legacy config before a simulated schedule upgrade and rollback" {
+ [[ -n ${HOIST_BIN:-} ]] || skip "set HOIST_BIN to the built Go binary"
  export HOIST_TEST_ASSET="$HOIST_BIN" HOIST_CONFIG="$CONFIG_DIR/hoist.conf"
  export HOME="$BATS_TEST_TMPDIR" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
  export DOCKER_BINARY="$BATS_TEST_DIRNAME/fixtures/docker"
