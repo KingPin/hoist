@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -90,6 +92,7 @@ type output struct {
 	mu                sync.Mutex
 	terminal          io.Writer
 	active            int
+	running, slowest  []operation
 	phases            map[string]*phase
 }
 
@@ -153,6 +156,48 @@ type phase struct {
 	busy         time.Duration
 }
 
+type operation struct {
+	stage, target, method string
+	start                 time.Time
+	duration              time.Duration
+}
+
+func (op operation) describe(d time.Duration) string {
+	label := op.stage
+	if op.method != "" {
+		label = op.method
+	}
+	return clean(op.target) + " · " + label + " · " + elapsed(d)
+}
+
+func (u *output) checkMethod(target, method string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for i, op := range u.running {
+		if op.stage == "check" && op.target == target {
+			// A lookup may switch from HTTPS to the CLI.
+			u.running[i].method, _, _ = strings.Cut(method, " · ")
+			return
+		}
+	}
+}
+
+func (u *output) finish(e engine.Progress) {
+	for i, op := range u.running {
+		if op.stage != e.Stage || op.target != e.Target {
+			continue
+		}
+		u.running = slices.Delete(u.running, i, i+1)
+		if u.cfg.Verbose {
+			op.duration = e.Elapsed
+			u.slowest = append(u.slowest, op)
+			slices.SortStableFunc(u.slowest, func(a, b operation) int { return cmp.Compare(b.duration, a.duration) })
+			u.slowest = u.slowest[:min(len(u.slowest), 3)]
+		}
+		return
+	}
+}
+
 func (u *output) activity(e engine.Progress) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -170,10 +215,14 @@ func (u *output) activity(e engine.Progress) {
 		}
 		p.active++
 		u.active++
+		if e.Target != "" {
+			u.running = append(u.running, operation{stage: e.Stage, target: e.Target, start: time.Now()})
+		}
 	} else {
 		p.active--
 		p.done++
 		u.active--
+		u.finish(e)
 		if p.active == 0 {
 			p.busy += time.Since(p.start)
 		}
@@ -193,6 +242,10 @@ func (u *output) phaseSummary(final bool) string {
 				parts = append(parts, fmt.Sprintf("%s %d done/%d active", name, p.done, p.active))
 			}
 		}
+	}
+	if !final && len(u.running) > 0 {
+		op := u.running[0]
+		parts = append(parts, "Waiting for "+op.describe(time.Since(op.start)))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -235,6 +288,13 @@ func (u *output) monitor() func() {
 func (u *output) draw() {
 	fmt.Fprint(u.terminal, "\r\033[K")
 	if u.active > 0 {
+		if len(u.running) > 0 {
+			op := u.running[0]
+			if d := time.Since(op.start); d >= 5*time.Second {
+				fmt.Fprintf(u.terminal, "Waiting for %s", op.describe(d))
+				return
+			}
+		}
 		action := "Working"
 		if u.cfg.Mode == "check" {
 			action = "Checking registry"
@@ -370,6 +430,13 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	}
 	if len(u.phases) > 0 && (u.cfg.Verbose || d >= 15*time.Second) {
 		u.log(slog.LevelInfo, "Phase times · "+u.phaseSummary(true))
+	}
+	if u.cfg.Verbose && len(u.slowest) > 0 {
+		var lines []string
+		for _, op := range u.slowest {
+			lines = append(lines, op.describe(op.duration))
+		}
+		u.log(slog.LevelDebug, "Slowest operations · "+strings.Join(lines, " | "))
 	}
 	counts := map[string]int{}
 	var updates, notifications int
