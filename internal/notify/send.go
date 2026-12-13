@@ -22,6 +22,7 @@ import (
 )
 
 type Event struct {
+	Failure                                                                                                    string `json:"failure,omitempty"`
 	Project, Health, Recovery, ReleaseURL                                                                      string
 	Source                                                                                                     string `json:"-"`
 	Replicas                                                                                                   int
@@ -100,6 +101,7 @@ func destinations(cfg, labels map[string]string) []destination {
 }
 
 type pending struct {
+	queued                             bool
 	Event                              Event
 	Destination, Key, Service, Channel string
 }
@@ -172,6 +174,9 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 		return report, err
 	}
 	report.Pending = len(j.Pending)
+	for i := range j.Pending {
+		j.Pending[i].queued = true
+	}
 	if j.Last == nil {
 		j.Last = map[string]string{}
 	}
@@ -424,6 +429,12 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 			payload = obj{"type": e.Status, "timestamp": ts, "current_version": e.OldVersion, "new_version": e.NewVersion, "release_url": e.Image}
 		}
 	case "discord":
+		if !d.Rollup && e.Status != "self_update_available" {
+			title = discordStatus(e.Status)
+		}
+		if batch[0].queued && !d.Rollup {
+			title = "Queued · " + title
+		}
 		color := 3447003
 		if e.Status == "update_failure" {
 			color = 15158332
@@ -434,7 +445,14 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 		if d.Rollup || e.Status == "self_update_available" || e.Status == "notification_test" {
 			embed["description"] = msg
 		} else {
-			fields := []obj{{"name": "Container", "value": clip(e.Container, 1024)}, {"name": "Image", "value": clip(e.Image, 1024)}, {"name": "Image ID", "value": fmt.Sprintf("%.11s → %.11s", id(e.OldID), id(e.NewID))}}
+			fields := []obj{{"name": "Container", "value": discordValue(e.Container)}, {"name": "Image", "value": discordValue(e.Image)}}
+			if change := discordChange(e); change != "" {
+				fields = append(fields, obj{"name": "Images", "value": change})
+			}
+			if e.Failure != "" {
+				fields = append(fields, obj{"name": "Reason", "value": discordValue(e.Failure)})
+			}
+			e.OldVersion, e.NewVersion = "", "" // Already shown in the image transition above.
 			if details := e.details(); details != "" {
 				fields = append(fields, obj{"name": "Details", "value": clip(details, 1024)})
 			}

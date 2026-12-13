@@ -117,3 +117,31 @@ func TestLongGlobalDelay(t *testing.T) {
 		t.Fatal(wait, global)
 	}
 }
+
+func TestDiscordFailureAndQueuedDelivery(t *testing.T) {
+	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_DISCORD_WEBHOOK": "https://discord"}
+	events := []Event{{Key: "app", Container: "app", Image: "app:latest", Status: "update_failure", OldVersion: "1.2.3", Failure: "Image pull failed"}}
+	calls := 0
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		body, _ := io.ReadAll(r.Body)
+		msg := string(body)
+		for _, want := range []string{"Failed", "Image pull failed", "1.2.3"} {
+			if !strings.Contains(msg, want) {
+				t.Fatal(msg)
+			}
+		}
+		if strings.Contains(msg, "→") || strings.Contains(msg, "update_failure") || strings.Contains(msg, "Queued") != (calls == 2) {
+			t.Fatal(msg)
+		}
+		if calls == 1 {
+			w.WriteHeader(503)
+		}
+	})
+	if err := Deliver(context.Background(), cfg, events); err == nil {
+		t.Fatal("expected failure")
+	}
+	if n, err := Retry(context.Background(), cfg, events); err != nil || n != 1 || calls != 2 {
+		t.Fatal(n, err, calls)
+	}
+}
