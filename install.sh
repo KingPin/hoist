@@ -6,7 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/KingPin/hoist/master/install.sh | less
 #
 # Env vars:
-#   HOIST_VERSION         Set v2.0.0-rc.7 to opt into Go. Default: latest stable release.
+#   HOIST_VERSION         Set v2.0.0 to pin the Go release. Default: latest stable release.
 #   INSTALL_DIR           Where to install the binary. Default: /usr/local/bin
 #   CONFIG_DIR            Where to install config files. Default: /etc/hoist
 #   HOIST_NONINTERACTIVE  Set to 1 to skip the post-install scheduling prompt.
