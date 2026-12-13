@@ -100,5 +100,5 @@ func (o Options) validateSettings() error {
 	if o["METRICS_FILE"] != "" && o["METRICS_FILE"] == o["LOG_FILE"] {
 		return errors.New("METRICS_FILE and LOG_FILE must differ")
 	}
-	return nil
+	return ValidatePolicies(o["NOTIFY_POLICIES"])
 }

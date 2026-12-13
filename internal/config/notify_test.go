@@ -14,3 +14,11 @@ func TestNotifyPolicies(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectInvalidNotificationConfig(t *testing.T) {
+	o := defaults()
+	o["NOTIFY_POLICIES"] = "unknown:failures"
+	if err := o.validateSettings(); err == nil {
+		t.Fatal("accepted invalid channel")
+	}
+}
