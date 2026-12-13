@@ -108,7 +108,7 @@ Both hook types receive `HOIST_CONTAINER`, `HOIST_IMAGE`, `HOIST_COMPOSE_SERVICE
 
 ## Recover after interruption
 
-The default cache is `/tmp/hoist-<uid>`. Temporary-directory cleanup can erase safety records. Prefer a persistent absolute directory owned by the running account with mode 0700. Use a separate directory per daemon. The live run holds `hoist.lock`. Never unlink a held lock to start another run.
+RC3 defaults to `/var/lib/hoist` for root and `$XDG_STATE_HOME/hoist` or `$HOME/.local/state/hoist` for other users. See [state migration](recovery-v2.md#upgrading-to-rc3) before upgrading. Explicit paths must be absolute, owned by the running account and mode 0700. Use a separate directory per daemon. The live run holds `hoist.lock`. Never unlink a held lock to start another run.
 
 | File | What to check |
 | --- | --- |
