@@ -1,6 +1,6 @@
 # Go v2 release audit
 
-Reviewed against v2.0.0-rc.6. The fixes below ship in v2.0.0-rc.7. Keep v1.9.2 stable until the final release decision.
+Reviewed against v2.0.0-rc.6. The fixes below ship in v2.0.0-rc.7. The v2.0.0 release carries these fixes forward without changing RC7 runtime behavior.
 
 ## Findings and regression coverage
 
@@ -14,7 +14,7 @@ Reviewed against v2.0.0-rc.6. The fixes below ship in v2.0.0-rc.7. Keep v1.9.2 s
 
 The installer rehearsal used temporary directories, the published v1.9.2 example configuration and the published RC6 executable. Go accepted the existing config and the saved previous executable reported v1.9.2. The schedule and downgrade tests use fixtures. No production schedules or daemons are required for these tests.
 
-## Before stable promotion
+## Release and deployment checklist
 
 - Review [interrupted work](recovery-v2.md#resolve-interrupted-work) before resuming any interrupted service. Rehearse a real update on a disposable or approved service, verify all replica IDs and health, then confirm a second run makes no changes.
 - Verify an unattended run under the intended account, Docker context and config. Check for duplicate schedules and inspect notification delivery and the pending queue.
