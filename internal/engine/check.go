@@ -33,6 +33,7 @@ func Check(ctx context.Context, plan []PlanEntry, limit int, lookup func(context
 			err = fmt.Errorf("registry check timed out: %w", err)
 		}
 		for _, r := range batch {
+			r.Checked = true
 			r.Duration, r.Candidate.ID, r.Err = first.Duration, id, err
 			switch {
 			case err != nil:

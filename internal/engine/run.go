@@ -38,6 +38,7 @@ type Result struct {
 	PlanEntry
 	Recovery, VerifiedHealth string
 	Duration                 time.Duration
+	Checked                  bool // Includes shared and failed registry lookups or pulls.
 	history                  state.History
 	loaded                   bool
 }
@@ -153,10 +154,10 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 	projects := map[string]*sync.Mutex{}
 	if len(observers) > 0 {
 		n := 0
-		for _, p := range plan {
-			n += len(p.Selected)
+		for _, s := range services {
+			n += len(s.Replicas)
 		}
-		observers[0](Progress{Stage: "discovered", Services: len(plan), Replicas: n})
+		observers[0](Progress{Stage: "discovered", Services: len(services), Replicas: n})
 	}
 	for i, p := range plan {
 		if len(observers) > 0 {
@@ -204,6 +205,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				}
 				continue
 			}
+			r.Checked = true
 			auth := r.Labels["registry.authfile"]
 			key := [2]string{r.Service.PullKey(), auth}
 			v, ok := cache[key]
