@@ -21,6 +21,8 @@ func TestRegistryCheck(t *testing.T) {
 	newID := "sha256:" + strings.Repeat("b", 64)
 	child := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":"%s"}}`, newID)
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(child)))
+	index := fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64","variant":"v8"},"digest":"%s"}]}`, digest)
+	pin := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(index)))
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	for _, name := range []string{"DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_AUTH_CONFIG"} {
@@ -82,7 +84,10 @@ esac`)
 			if mode == "redirect" {
 				return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{"https://other.invalid/"}}, Body: http.NoBody}, nil
 			}
-			body = fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64","variant":"v8"},"digest":"%s"}]}`, digest)
+			body = index
+			if mode == "bad-index" {
+				body += " "
+			}
 		case registry + "/v2/" + scope + "/manifests/" + digest:
 			if req.Header.Get("Authorization") != "Bearer temporary" {
 				t.Fatal("credential isolation on child manifest")
@@ -108,6 +113,7 @@ esac`)
 	if calls != 3 {
 		t.Fatalf("expected token, index and one child, got %d requests", calls)
 	}
+	check("demo/app@"+digest, newID, "Docker Hub HTTPS · anonymous · digest pin")
 	for _, mode = range []string{"mismatch", "redirect"} {
 		check("docker.io/demo/app:latest", oldID, "Docker Hub HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
 	}
@@ -123,11 +129,18 @@ esac`)
 	for _, mode = range []string{"redirect", "mismatch"} {
 		check(ghcr, oldID, "GHCR HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
 	}
+	imageTag, mode = pin, "ok"
+	check(ghcr+"@"+pin, newID, "GHCR HTTPS · anonymous · digest pin")
+	mode = "bad-index"
+	check("ghcr.io/org/nested/app@"+pin, oldID, "GHCR HTTPS · anonymous · digest pin,Docker CLI · manifest or platform lookup failed")
+	imageTag = "v1.2.3"
 	calls = 0
+	for _, ref := range []string{"private:5000/app", "localhost/app", "other.io/app", "ghcr.io.evil/org/app", "ghcr.io:5000/org/app"} {
+		check(ref, oldID, "Docker CLI · unsupported registry")
+	}
+	check("ghcr.io/org/app@sha256:abc", oldID, "Docker CLI · unsupported image digest")
 	for _, ref := range []string{
-		"private:5000/app", "localhost/app", "demo/app@" + digest, "other.io/app", "nested/path/repo",
-		"ghcr.io/org/app@" + digest, "ghcr.io/org/../app", "ghcr.io.evil/org/app",
-		"ghcr.io:5000/org/app", "ghcr.io/app", "ghcr.io/org/app?abc",
+		"nested/path/repo", "ghcr.io/org/../app", "ghcr.io/app", "ghcr.io/org/app?abc",
 	} {
 		check(ref, oldID, "Docker CLI · unsupported image reference")
 	}

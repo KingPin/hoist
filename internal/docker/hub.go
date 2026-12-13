@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Leave pins, unknown registries and ports to Docker.
+// Leave unknown registries and ports to Docker.
 var hubTag = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
 
 var ghcrTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_.-]*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
@@ -25,15 +25,22 @@ var ghcrTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_.-]*)+(:[
 func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string) {
 	// Registry and token origins are fixed. Never follow a server-supplied realm.
 	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "https://registry-1.docker.io"
-	ref, ghcr := strings.CutPrefix(s.Image, "ghcr.io/")
+	ref, pin, pinned := strings.Cut(s.Image, "@")
+	if pinned && !sha256Digest.MatchString(pin) {
+		return "", "unsupported image digest"
+	}
+	ref, ghcr := strings.CutPrefix(ref, "ghcr.io/")
 	if ghcr {
 		if !ghcrTag.MatchString(ref) {
 			return "", "unsupported image reference"
 		}
 		label, tokenURL, registry = "GHCR HTTPS", "https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"
 	} else {
+		if host, _, ok := strings.Cut(ref, "/"); ok && host != "docker.io" && (host == "localhost" || strings.ContainsAny(host, ".:")) {
+			return "", "unsupported registry"
+		}
 		ref = strings.TrimPrefix(ref, "docker.io/")
-		if !hubTag.MatchString(ref) || strings.HasPrefix(ref, "localhost/") || sha256Digest.MatchString(ref) {
+		if !hubTag.MatchString(ref) || sha256Digest.MatchString(ref) {
 			return "", "unsupported image reference"
 		}
 	}
@@ -58,7 +65,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 	}
 
 	repo, tag, ok := strings.Cut(ref, ":")
-	if !ok {
+	if pinned {
+		tag = pin
+	} else if !ok {
 		tag = "latest"
 	}
 	if !strings.Contains(repo, "/") {
@@ -68,6 +77,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		method := "anonymous"
 		if basic != "" {
 			method = "authenticated"
+		}
+		if pinned {
+			method += " · digest pin"
 		}
 		c.OnCheck(s, label+" · "+method)
 	}
@@ -95,8 +107,8 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		if err != nil {
 			return manifest{}, err
 		}
-		if digest != "" && fmt.Sprintf("sha256:%x", sha256.Sum256(b)) != digest {
-			return manifest{}, errors.New("platform manifest digest mismatch")
+		if sha256Digest.MatchString(key) && fmt.Sprintf("sha256:%x", sha256.Sum256(b)) != key {
+			return manifest{}, errors.New("manifest digest mismatch")
 		}
 		return parseManifest(b)
 	})
