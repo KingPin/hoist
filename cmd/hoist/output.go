@@ -75,15 +75,19 @@ func describe(r engine.Result, verbose bool) serviceView {
 }
 
 type output struct {
-	cfg   config.Runtime
-	start time.Time
-	file  *slog.Logger
-	color bool
+	warnings []string
+	cfg      config.Runtime
+	start    time.Time
+	file     *slog.Logger
+	color    bool
 }
 
 func (u *output) log(level slog.Level, msg string) {
+	if u.cfg.JSON && level >= slog.LevelWarn {
+		u.warnings = append(u.warnings, msg)
+	}
 	if u.file != nil {
-		u.file.Log(nil, level, msg)
+		u.file.Log(nil, level, clean(msg))
 	}
 	if u.cfg.JSON || level == slog.LevelDebug && !u.cfg.Verbose || u.cfg.Quiet && level < slog.LevelWarn {
 		return
@@ -162,10 +166,25 @@ func (u *output) table(rows []serviceView) {
 }
 func (u *output) report(rows []serviceView, n int, err error) error {
 	d := time.Since(u.start)
+	if u.file != nil {
+		if err != nil {
+			u.file.Error("run failed", "error", err.Error())
+		}
+		for _, r := range rows {
+			level := slog.LevelInfo
+			if r.Reason != "" {
+				level = slog.LevelError
+			}
+			u.file.Log(nil, level, "service outcome", "project", r.Project, "service", r.Service, "status", r.Status, "duration_ms", r.Duration, "reason", r.Reason)
+		}
+	}
 	if u.cfg.JSON {
 		obj := map[string]any{"mode": u.cfg.Mode, "services": rows, "notified": n, "duration_ms": d.Milliseconds(), "success": err == nil}
 		if err != nil {
 			obj["error"] = err.Error()
+		}
+		if len(u.warnings) > 0 {
+			obj["warnings"] = u.warnings
 		}
 		if e := json.NewEncoder(os.Stdout).Encode(obj); e != nil {
 			return e
@@ -205,8 +224,11 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		if v.Status == "skipped" && u.cfg.Mode != "explain" {
 			level = slog.LevelDebug
 		}
-		if v.Status == "updated" || v.Status == "manual_rollback" || v.Status == "available" || v.Reason != "" || v.Recovery != "" {
-			level = slog.LevelWarn
+		if v.Reason != "" && u.cfg.Mode != "explain" || v.Recovery != "" {
+			level = slog.LevelError
+		}
+		if u.cfg.Quiet && level < slog.LevelWarn && v.Status != "updated" && v.Status != "manual_rollback" && v.Status != "available" {
+			continue
 		}
 		if v.Replicas > 1 {
 			text += fmt.Sprintf(" · %d replicas", v.Replicas)
@@ -215,14 +237,16 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		msg := clean(label + ": " + text)
 		if u.color {
 			color := "36"
-			if v.Reason != "" {
+			if level == slog.LevelError {
 				color = "31"
 			} else if v.Status == "updated" || v.Status == "no_change" {
 				color = "32"
 			}
 			msg = "\033[" + color + "m" + msg + "\033[0m"
 		}
-		u.log(level, msg)
+		if level != slog.LevelDebug || u.cfg.Verbose {
+			fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), msg)
+		}
 	}
 	if u.cfg.Mode == "dry-run" || u.cfg.Mode == "explain" {
 		u.log(slog.LevelInfo, fmt.Sprintf("%d eligible to update, %d eligible to notify (no pulls)", updates, notifications))
