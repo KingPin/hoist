@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/internal/state"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,5 +63,29 @@ func TestFleetPipeline(t *testing.T) {
 	})
 	if applied.Load() != 120 || pulls.Load() != 60 {
 		t.Fatal(applied.Load(), pulls.Load())
+	}
+}
+
+func TestFleetHistory(t *testing.T) {
+	f, o := fixture(t)
+	for i := range f.services {
+		delete(f.services[i].Labels, "com.sumguy.hoist.group")
+	}
+	for i := range 118 {
+		s := f.services[0]
+		s.Name = fmt.Sprintf("app-%d", i)
+		s.Project = s.Name
+		s.Replicas = []docker.Container{{Name: s.Name}}
+		f.services = append(f.services, s)
+	}
+	rows, err := Run(context.Background(), f, o)
+	if err != nil || len(rows) != 120 || f.deploys.Load() != 120 {
+		t.Fatal(err, len(rows), f.deploys.Load())
+	}
+	for _, r := range rows {
+		h, err := state.ReadHistory(o["CACHE_LOCATION"], r.Key)
+		if err != nil || len(h.Attempts) != 1 || h.Attempts[0].Result != "updated" {
+			t.Fatal(r.Target(), err, h)
+		}
 	}
 }

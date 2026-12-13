@@ -278,6 +278,16 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				blocked = true
 			}
 		}
+		// Commit each group's attempts before waiting for unrelated downloads.
+		for _, r := range batch {
+			if !r.loaded {
+				continue
+			}
+			switch r.Status {
+			case Blocked, UpdateFailed, Unhealthy, Updated, ManualRollback:
+				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
+			}
+		}
 	})
 	var errs []error
 	for i := range rows {
@@ -286,10 +296,6 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			r.fail(errors.New("missing worker outcome"))
 		}
 		if r.loaded && r.Status != LocalBuild {
-			switch r.Status {
-			case Blocked, UpdateFailed, Unhealthy, Updated, ManualRollback:
-				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
-			}
 			if r.Err == nil {
 				r.Err = r.retention(ctx, c, cfg, false)
 			}
