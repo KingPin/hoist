@@ -44,3 +44,12 @@ func TestCronFlags(t *testing.T) {
 		t.Fatal("implicit config values frozen into schedule", err)
 	}
 }
+
+func TestChannelList(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	os.WriteFile(p, []byte("WEBHOOK_ROLLUP_CHANNELS='discord, slack, generic'\n"), 0600)
+	o, err := Parse([]string{"--config", p}, "hoist")
+	if err != nil || o["WEBHOOK_ROLLUP_CHANNELS"] != "discord,slack,generic" {
+		t.Fatal(err)
+	}
+}

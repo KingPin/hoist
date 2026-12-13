@@ -141,6 +141,7 @@ func Parse(args []string, executable string) (Options, error) {
 	if o["CACHE_LOCATION"] == "/tmp" {
 		o["CACHE_LOCATION"] = fmt.Sprintf("/tmp/hoist-%d", os.Geteuid())
 	}
+	o["WEBHOOK_ROLLUP_CHANNELS"] = strings.Join(strings.Fields(o["WEBHOOK_ROLLUP_CHANNELS"]), "")
 	if err := o.validate(); err != nil {
 		return nil, err
 	}
