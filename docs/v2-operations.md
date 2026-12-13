@@ -2,9 +2,9 @@
 
 Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
-## RC6 command guide
+## RC7 command guide
 
-RC6 separates fleet counts, names slow operations and checks pinned manifests directly. Run `hoist --version` first.
+RC7 addresses [release audit findings](v2-release-audit.md) in notifications, recovery and installation. Run `hoist --version` first.
 
 | Command | Behavior |
 | --- | --- |
@@ -49,7 +49,7 @@ Service summaries count all discovered services before name filters. Among the r
 
 Interactive progress identifies the oldest operation after five seconds. Noninteractive runs report progress every 15 seconds unless quiet or JSON output is requested. Verbose output lists up to three slowest operations. When a direct check falls back, the final method is shown with the full lookup duration, including the direct attempt. Phase times show active wall time per phase. Concurrent operations in the same phase count once and different phases can overlap. See `phase_ms` in JSON and the [notification guide](notifications-v2.md) for delivery counts. Limit large previews with `--only` and include every replica of each selected service.
 
-### Read-only RC6 smoke test
+### Read-only RC7 smoke test
 
 Run in Bash or Zsh. Registry checks count toward registry limits. Review project names, paths, image references and error messages before sharing. This command does not send notifications, apply changes or migrate state.
 
@@ -95,7 +95,7 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 For a published release, use the v2-aware installer from this checkout. Substitute an available release tag. The example tag does not imply a release has been published.
 
 ```bash
-HOIST_VERSION=v2.0.0-rc.6 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.0.0-rc.7 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```

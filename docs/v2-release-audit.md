@@ -1,6 +1,6 @@
 # Go v2 release audit
 
-Reviewed against v2.0.0-rc.6. The fixes below are in the follow-up branch and require a newer binary or installer. Keep v1.9.2 stable until the final release decision.
+Reviewed against v2.0.0-rc.6. The fixes below ship in v2.0.0-rc.7. Keep v1.9.2 stable until the final release decision.
 
 ## Findings and regression coverage
 
