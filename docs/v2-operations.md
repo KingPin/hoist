@@ -2,15 +2,15 @@
 
 Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
-## RC2 command guide
+## RC3 command guide
 
-These examples require RC2 or a build of this branch. The published RC1 has a smaller command set. Run `hoist --version` first.
+Use RC3 for parallel checks, the consolidated doctor report and persistent state. Run `hoist --version` first.
 
 | Command | Behavior |
 | --- | --- |
 | `hoist --doctor` | Read-only checks for Docker and Compose, projects, state, config permissions, recovery, health and scheduling. Errors exit 1. |
 | `hoist --show-config` | Effective settings with global destinations, tokens and heartbeat URL redacted. Paths and project names can still be sensitive. |
-| `hoist --list --verbose` | Service table with running replica count, version and health, plus container IDs, ordered files, route label names and last delivered image. |
+| `hoist --list --verbose` | Service table with running replica count, version and health, plus short IDs, ordered files, active channel names and last delivered image. |
 | `hoist --explain` | Offline selection and policy reasons using local Docker data. Candidate-dependent checks remain pending. |
 | `hoist --check --json` | Contact registries to compare image config IDs using manifest metadata. No layer pulls, login, deployment, hooks, pruning or notification. Unknown comparisons exit 1. |
 | `hoist --dry-run` | Report eligible services without contacting registries or changing state. |
@@ -18,6 +18,18 @@ These examples require RC2 or a build of this branch. The published RC1 has a sm
 | `hoist --quiet` | **Live** run reporting changes, warnings and errors. |
 
 `--json` writes one JSON document for service operations. Check the process exit code and stderr for startup failures. The `services` array uses stable status codes, durations in milliseconds and a per-service reason where available. Terminal colors are automatic. Use `NO_COLOR` or `--no-color` to disable them. File logging uses `LOG_FILE`, `LOG_FORMAT=text|json` and `LOG_LEVEL=debug|info|warn|error`. Keep the log private.
+
+Human output falls back to the first 12 characters of the running image ID when version metadata is missing. JSON retains full IDs. Verbose lists report effective channels after global defaults, service overrides and disabled policies. They do not test delivery. Terminal progress is transient. Use `--verbose` for persistent timing lines and registry lookup methods.
+
+`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible anonymous Docker Hub tags Hoist can request the matching platform directly over HTTPS. Other registries, custom configurations, credential files and failed direct lookups use Docker CLI manifest inspection. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
+
+### Read-only RC3 smoke test
+
+Run in Bash or Zsh. The two registry checks count toward registry limits. Review project names, paths, image references and error messages before sharing. This command does not send notifications, apply changes or migrate state.
+
+```sh
+( h() { printf '\n$ hoist %s\n' "$*"; command hoist "$@" 2>&1; printf 'exit=%s\n' "$?"; }; h --version; h --check-config; h --doctor; h --list --verbose; h --explain; h --dry-run; h --check --parallel 4 --verbose; h --check --parallel 1; h --doctor )
+```
 
 For Prometheus, set `METRICS_FILE` to a dedicated path such as `/var/lib/node_exporter/textfile_collector/hoist.prom`. Create the parent directory with write permission for Hoist. Each live fleet run replaces this file atomically. The gauges cover the last run's success, duration, selected services and containers, deployments, failures and rollbacks. They are per-run values, not cumulative totals. Diagnostics do not write metrics.
 
@@ -57,7 +69,7 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 For a published release, use the v2-aware installer from this checkout. Substitute an available release tag. The example tag does not imply a release has been published.
 
 ```bash
-HOIST_VERSION=v2.0.0-rc.1 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.0.0-rc.3 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```
