@@ -59,3 +59,15 @@ func TestRetryAcrossRollupChange(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyQueueMatching(t *testing.T) {
+	cfg := map[string]string{"GLOBAL_DISCORD_WEBHOOK": "https://discord", "WEBHOOK_ROLLUP": "true", "WEBHOOK_ROLLUP_CHANNELS": "discord"}
+	key := hash([]string{"app", hash(destination{Channel: "discord", Endpoint: "https://discord"})})
+	items := []PendingInfo{{destination: key, Status: "update_success"}, {destination: "other"}}
+	for mode, want := range map[string]string{"all": "matched (rollup)", "failures": "disabled"} {
+		cfg["NOTIFY_POLICIES"] = "discord:" + mode
+		if err := ResolvePending(cfg, []Event{{Key: "app"}}, items); err != nil || items[0].Route != want || items[1].Route != "unavailable" {
+			t.Fatal(err, items)
+		}
+	}
+}

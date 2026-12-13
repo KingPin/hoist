@@ -156,6 +156,14 @@ type Report struct {
 	RateLimited []string `json:"rate_limited"`
 }
 
+// RC3 included rollup in its fingerprint. Accept either presentation only
+// for the same service, recipient and credentials.
+func routeKeys(key string, d destination) (string, string) {
+	current := hash([]string{key, hash(d)})
+	d.Rollup = !d.Rollup
+	return current, hash([]string{key, hash(d)})
+}
+
 func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (Report, error) {
 	report := Report{RateLimited: []string{}}
 	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
@@ -185,14 +193,8 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 	for _, e := range events {
 		e.ReleaseURL = releaseLink(e)
 		for _, d := range destinations(cfg, e.Labels) {
-			k := hash([]string{e.Key, hash(d)})
-			routes[k] = d
-			// RC3 included the display mode in its fingerprint. Resolve both
-			// forms only for this exact service, recipient and credential set.
-			alternate := d
-			alternate.Rollup = !d.Rollup
-			other := hash([]string{e.Key, hash(alternate)})
-			routes[other] = d
+			k, other := routeKeys(e.Key, d)
+			routes[k], routes[other] = d, d
 			if j.Last[k] == "" && !j.Failed[k] && (j.Last[other] != "" || j.Failed[other]) {
 				k = other
 			}

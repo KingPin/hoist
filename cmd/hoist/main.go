@@ -155,15 +155,9 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		u.file = logger(f, cfg)
 	}
 	if cfg.Mode == "retry-notify" {
-		services, err := client.Discover(ctx)
+		events, err := notificationRoutes(ctx, client, opts)
 		if err != nil {
 			return err
-		}
-		var events []notify.Event
-		for _, p := range engine.Plan(services, opts, time.Now()) {
-			if p.Notify {
-				events = append(events, notify.Event{Key: p.Key, Labels: p.Labels})
-			}
 		}
 		r, err := notify.RetryReport(ctx, opts, events)
 		if cfg.JSON {
@@ -239,4 +233,18 @@ func (u *output) delivery(n int, err error) error {
 	}
 	fmt.Printf("%d delivered\n", n)
 	return err
+}
+
+func notificationRoutes(ctx context.Context, client docker.Client, opts config.Options) ([]notify.Event, error) {
+	services, err := client.Discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var events []notify.Event
+	for _, p := range engine.Plan(services, opts, time.Now()) {
+		if p.Notify {
+			events = append(events, notify.Event{Key: p.Key, Labels: p.Labels})
+		}
+	}
+	return events, nil
 }

@@ -68,6 +68,15 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if err != nil {
 			return err
 		}
+		if cfg.Verbose && len(entries) > 0 {
+			events, err := notificationRoutes(ctx, c, o)
+			if err != nil {
+				return err
+			}
+			if err := notify.ResolvePending(o, events, entries); err != nil {
+				return err
+			}
+		}
 		if cfg.JSON {
 			return jsonOut.Encode(entries)
 		}
@@ -75,7 +84,11 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			fmt.Println("No pending notifications.")
 		}
 		for _, e := range entries {
-			fmt.Println(clean(e.Container), clean(e.Channel), human(e.Status), clean(e.NewID))
+			if cfg.Verbose {
+				fmt.Println(clean(e.Container), clean(e.Channel), clean(human(e.Status)), versionOrID("", e.NewID), "·", e.Route)
+			} else {
+				fmt.Println(clean(e.Container), clean(e.Channel), clean(human(e.Status)), clean(e.NewID))
+			}
 		}
 		return nil
 	}
