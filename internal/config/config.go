@@ -88,6 +88,14 @@ func Parse(args []string, executable string) (Options, error) {
 	if flags["HELP"] != "" || flags["VERSION"] != "" {
 		return flags, nil
 	}
+	_, cron := flags["CRON"]
+	if !cron {
+		for _, k := range strings.Fields("DOCKER_HOST SCHEDULE SCOPE USER BACKEND") {
+			if flags[k] != "" {
+				return nil, errors.New("scheduler flags require --cron")
+			}
+		}
+	}
 	modes := 0
 	for _, k := range []string{"CRON", "LIST", "UPDATE", "CHECK_CONFIG"} {
 		if _, set := flags[k]; set {
@@ -133,7 +141,13 @@ func Parse(args []string, executable string) (Options, error) {
 	if o["CACHE_LOCATION"] == "/tmp" {
 		o["CACHE_LOCATION"] = fmt.Sprintf("/tmp/hoist-%d", os.Geteuid())
 	}
-	return o, o.validate()
+	if err := o.validate(); err != nil {
+		return nil, err
+	}
+	if cron {
+		return flags, nil
+	}
+	return o, nil
 }
 
 func (o Options) load(path string) error {

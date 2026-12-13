@@ -31,3 +31,16 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestCronFlags(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	os.WriteFile(p, []byte("TAG=fromfile\nPARALLEL=3\n"), 0600)
+	t.Setenv("HOIST_CONFIG", p)
+	if _, err := Parse([]string{"--docker-host", "tcp://other"}, "hoist"); err == nil {
+		t.Fatal("scheduler flags bypassed mode check")
+	}
+	o, err := Parse([]string{"--cron", "print", "--only", "app"}, "hoist")
+	if err != nil || o["TAG"] != "" || o["PARALLEL"] != "" || o["ONLY"] != "app" {
+		t.Fatal("implicit config values frozen into schedule", err)
+	}
+}
