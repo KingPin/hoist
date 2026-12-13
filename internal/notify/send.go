@@ -1,0 +1,346 @@
+// Package notify delivers container changes without storing webhook credentials.
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf16"
+)
+
+type Event struct {
+	Key                                                                                                        string            `json:"-"`
+	Labels                                                                                                     map[string]string `json:"-"`
+	Container, Image, OldID, NewID, OldVersion, NewVersion, OldRevision, NewRevision, Service, WorkDir, Status string
+}
+
+func id(s string) string { return strings.TrimPrefix(s, "sha256:") }
+func (e Event) Env() []string {
+	return []string{
+		"HOIST_CONTAINER=" + e.Container, "HOIST_IMAGE=" + e.Image,
+		"HOIST_OLD_IMAGE_ID=" + id(e.OldID), "HOIST_NEW_IMAGE_ID=" + id(e.NewID),
+		"HOIST_OLD_VERSION=" + e.OldVersion, "HOIST_NEW_VERSION=" + e.NewVersion,
+		"HOIST_OLD_REVISION=" + e.OldRevision, "HOIST_NEW_REVISION=" + e.NewRevision,
+		"HOIST_COMPOSE_SERVICE=" + e.Service, "HOIST_COMPOSE_WORKDIR=" + e.WorkDir,
+	}
+}
+
+type destination struct {
+	Channel, Endpoint, Token, Room string
+	Rollup                         bool
+}
+
+func destinations(cfg, labels map[string]string) []destination {
+	var out []destination
+	for ch, suffix := range map[string]string{"discord": "webhook", "generic": "webhook", "slack": "webhook", "telegram": "bot_token", "ntfy": "url", "matrix": "homeserver", "teams": "webhook", "gotify": "url", "script": "notify"} {
+		lookup := func(key string) string { return cfg["GLOBAL_"+strings.ToUpper(ch+"_"+key)] }
+		get := func(global bool) destination {
+			val := func(key string) string {
+				if !global && labels[ch+"."+key] != "" {
+					return labels[ch+"."+key]
+				}
+				if ch == "script" {
+					return ""
+				}
+				return lookup(key)
+			}
+			d := destination{Channel: ch, Endpoint: val(suffix)}
+			switch ch {
+			case "telegram":
+				d.Room = val("chat_id")
+				if d.Room == "" {
+					d.Endpoint = ""
+				}
+			case "ntfy", "matrix":
+				// A label-supplied endpoint must never receive a global bearer token.
+				if !global && labels[ch+"."+suffix] != "" {
+					d.Token = labels[ch+".token"]
+				} else {
+					d.Token = val("token")
+				}
+				if ch == "matrix" {
+					d.Room = val("room_id")
+					if d.Room == "" || d.Token == "" {
+						d.Endpoint = ""
+					}
+				}
+			}
+			return d
+		}
+		d := get(false)
+		if cfg["WEBHOOK_ROLLUP"] == "true" && slices.Contains(strings.Split(cfg["WEBHOOK_ROLLUP_CHANNELS"], ","), ch) {
+			if g := get(true); g.Endpoint != "" {
+				d = g
+				d.Rollup = true
+			}
+		}
+		if d.Endpoint != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+type pending struct {
+	Event            Event
+	Destination, Key string
+}
+type journal struct {
+	Last    map[string]string
+	Pending []pending
+}
+
+func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func (j *journal) save(path string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".delivery-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(j)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// Deliver runs under the application lock. Empty status resolves pending routes only.
+func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
+	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
+	j := journal{}
+	if raw, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(raw, &j) != nil {
+			return errors.New("invalid delivery journal")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if j.Last == nil {
+		j.Last = map[string]string{}
+	}
+	routes := map[string]destination{}
+	changed := false
+	for _, e := range events {
+		for _, d := range destinations(cfg, e.Labels) {
+			k := hash([]string{e.Key, hash(d)})
+			routes[k] = d
+			if e.Status == "" {
+				continue
+			}
+			fingerprint := hash([]string{e.OldID, e.NewID, e.Status})
+			if j.Last[k] == fingerprint {
+				continue
+			}
+			j.Last[k] = fingerprint
+			j.Pending = append(j.Pending, pending{e, k, hash([]string{k, fingerprint})})
+			changed = true
+		}
+	}
+	if changed {
+		if err := j.save(path); err != nil {
+			return err
+		}
+	}
+	groups := map[string][]pending{}
+	var errs []error
+	for _, p := range j.Pending {
+		d, ok := routes[p.Destination]
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s: notification destination unavailable", p.Event.Container))
+			continue
+		}
+		group := p.Key
+		if d.Rollup {
+			group = hash(d)
+		}
+		groups[group] = append(groups[group], p)
+	}
+	for _, batch := range groups {
+		d := routes[batch[0].Destination]
+		if err := send(ctx, cfg, d, batch); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
+			continue
+		}
+		sent := map[string]bool{}
+		for _, p := range batch {
+			sent[p.Key] = true
+		}
+		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
+		if err := j.save(path); err != nil {
+			return err
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func request(ctx context.Context, seconds int, method, endpoint string, body []byte, headers http.Header) error {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
+	if err != nil || req.URL.Host == "" || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
+		return errors.New("invalid HTTP endpoint")
+	}
+	if headers != nil {
+		req.Header = headers
+	}
+	req.Header.Set("User-Agent", "Hoist")
+	client := http.Client{Timeout: time.Duration(seconds) * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return errors.New("request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+func Ping(ctx context.Context, cfg map[string]string, suffix string) error {
+	endpoint := cfg["HEALTHCHECKS_PING_URL"]
+	if endpoint == "" {
+		return nil
+	}
+	if suffix != "" {
+		endpoint = strings.TrimRight(endpoint, "/") + "/" + suffix
+	}
+	return request(ctx, 10, "GET", endpoint, nil, nil)
+}
+func clip(s string, limit int) string {
+	for i, r := range s {
+		limit -= utf16.RuneLen(r)
+		if limit < 0 {
+			return s[:i]
+		}
+	}
+	return s
+}
+func summary(batch []pending) string {
+	msg := "Hoist run summary"
+	for i, p := range batch {
+		e := p.Event
+		line := fmt.Sprintf("\n• [%s] %s (%s) %.11s → %.11s", e.Status, e.Container, e.Image, id(e.OldID), id(e.NewID))
+		if clip(msg+line, 4064) != msg+line {
+			return fmt.Sprintf("%s\n+%d more", msg, len(batch)-i)
+		}
+		msg += line
+	}
+	return msg
+}
+func hook(ctx context.Context, command string, e Event) error {
+	args := strings.Fields(command)
+	if len(args) == 0 || !filepath.IsAbs(args[0]) {
+		return errors.New("notify hook requires absolute path")
+	}
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), e.Env()...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	if cmd.Run() != nil {
+		return errors.New("notify hook failed")
+	}
+	return nil
+}
+func send(ctx context.Context, cfg map[string]string, d destination, batch []pending) error {
+	e := batch[0].Event
+	timeout, _ := strconv.Atoi(cfg["CURL_TIMEOUT"])
+	if timeout <= 0 {
+		timeout = 30
+	}
+	if d.Channel == "script" {
+		ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		defer cancel()
+		return hook(ctx, d.Endpoint, e)
+	}
+	title := "Hoist " + strings.ReplaceAll(e.Status, "_", " ")
+	msg := fmt.Sprintf("[%s] %s: %s", e.Container, title, e.Image)
+	if d.Rollup {
+		title = "Hoist run summary"
+		msg = summary(batch)
+	}
+	if e.Status == "self_update_available" {
+		title = "Hoist update available: v" + e.NewVersion
+		msg = title + " (current: v" + e.OldVersion + "). Run hoist --update. " + e.Image
+	}
+	method := "POST"
+	headers := http.Header{"Content-Type": {"application/json"}}
+	ts := time.Now().UTC().Format(time.RFC3339)
+	type obj = map[string]any
+	var payload obj
+	switch d.Channel {
+	case "generic":
+		payload = obj{"type": e.Status, "timestamp": ts, "container": e.Container, "image": e.Image, "old_image_id": id(e.OldID), "new_image_id": id(e.NewID), "old_version": e.OldVersion, "new_version": e.NewVersion, "old_revision": e.OldRevision, "new_revision": e.NewRevision}
+		if d.Rollup {
+			payload = obj{"type": "rollup", "timestamp": ts, "message": msg}
+		}
+		if e.Status == "self_update_available" {
+			payload = obj{"type": e.Status, "timestamp": ts, "current_version": e.OldVersion, "new_version": e.NewVersion, "release_url": e.Image}
+		}
+	case "discord":
+		host := cfg["HOIST_HOSTNAME"]
+		if host == "" {
+			host, _ = os.Hostname()
+		}
+		color := 3447003
+		if e.Status == "update_failure" {
+			color = 15158332
+		} else if e.Status == "update_success" {
+			color = 3066993
+		}
+		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
+		if d.Rollup || e.Status == "self_update_available" {
+			embed["description"] = msg
+		} else {
+			fields := []obj{{"name": "Container", "value": clip(e.Container, 1024)}, {"name": "Image", "value": clip(e.Image, 1024)}, {"name": "Image ID", "value": fmt.Sprintf("%.11s → %.11s", id(e.OldID), id(e.NewID))}}
+			if e.OldVersion != "" && e.NewVersion != "" {
+				fields = append(fields, obj{"name": "Version", "value": clip(e.OldVersion+" → "+e.NewVersion, 1024)})
+			}
+			if e.OldRevision != "" && e.NewRevision != "" {
+				fields = append(fields, obj{"name": "Revision", "value": fmt.Sprintf("%.6s → %.6s", e.OldRevision, e.NewRevision)})
+			}
+			embed["fields"] = fields
+		}
+		payload = obj{"username": "Hoist", "embeds": []obj{embed}}
+	case "slack":
+		payload = obj{"text": msg}
+	case "telegram":
+		d.Endpoint = "https://api.telegram.org/bot" + url.PathEscape(d.Endpoint) + "/sendMessage"
+		payload = obj{"chat_id": d.Room, "text": clip(msg, 4096), "disable_web_page_preview": true}
+	case "gotify":
+		payload = obj{"title": title, "message": msg, "priority": 5}
+	case "teams":
+		payload = obj{"@type": "MessageCard", "@context": "https://schema.org/extensions", "summary": title, "title": title, "text": msg, "themeColor": "0076D7"}
+	case "ntfy":
+		headers.Set("Title", title)
+		headers.Set("Priority", "default")
+		headers.Set("Content-Type", "text/plain")
+	case "matrix":
+		method = "PUT"
+		d.Endpoint = strings.TrimRight(d.Endpoint, "/") + "/_matrix/client/v3/rooms/" + url.PathEscape(d.Room) + "/send/m.room.message/" + hash(batch)
+		payload = obj{"msgtype": "m.text", "body": msg}
+	}
+	if d.Token != "" {
+		headers.Set("Authorization", "Bearer "+d.Token)
+	}
+	body := []byte(msg)
+	if payload != nil {
+		body, _ = json.Marshal(payload)
+	}
+	return request(ctx, timeout, method, d.Endpoint, body, headers)
+}
