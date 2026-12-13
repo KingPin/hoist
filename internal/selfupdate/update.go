@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,8 +53,12 @@ func check(ctx context.Context, cfg map[string]string, version string, explicit,
 			c = cache{}
 		}
 	}
+	ttl := 6 * time.Hour
+	if seconds, err := strconv.Atoi(cfg["UPDATE_CHECK_CACHE_TTL"]); err == nil {
+		ttl = time.Duration(seconds) * time.Second
+	}
 	age := time.Since(c.Checked)
-	if explicit || refresh || age < 0 || age >= 6*time.Hour || !semver.Valid(c.Version) {
+	if explicit || refresh || age < 0 || age >= ttl || !semver.Valid(c.Version) {
 		timeout := 5 * time.Second
 		if explicit {
 			timeout = 15 * time.Second

@@ -51,6 +51,10 @@ func TestUpdate(t *testing.T) {
 	if count != 2 || notifications != 1 || downloads != 0 {
 		t.Fatal(count, notifications, downloads)
 	}
+	cfg["UPDATE_CHECK_CACHE_TTL"] = "0"
+	if err := run(false); err != nil || count != 3 || notifications != 1 {
+		t.Fatal(err, count, notifications)
+	}
 	cfg["UPDATE_CHECK"] = "update"
 	if err := run(false); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatal(err)
