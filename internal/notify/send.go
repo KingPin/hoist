@@ -22,6 +22,11 @@ import (
 )
 
 type Event struct {
+	Project, Health, Recovery, ReleaseURL                                                                      string
+	Source                                                                                                     string `json:"-"`
+	Replicas                                                                                                   int
+	Duration                                                                                                   time.Duration
+	RollbackAvailable                                                                                          bool
 	Key                                                                                                        string            `json:"-"`
 	Labels                                                                                                     map[string]string `json:"-"`
 	Container, Image, OldID, NewID, OldVersion, NewVersion, OldRevision, NewRevision, Service, WorkDir, Status string
@@ -161,6 +166,7 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	routes := map[string]destination{}
 	changed := false
 	for _, e := range events {
+		e.ReleaseURL = releaseLink(e)
 		for _, d := range destinations(cfg, e.Labels) {
 			k := hash([]string{e.Key, hash(d)})
 			routes[k] = d
@@ -314,7 +320,17 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 		return hook(ctx, d.Endpoint, e)
 	}
 	title := "Hoist " + strings.ReplaceAll(e.Status, "_", " ")
+	host := cfg["HOIST_HOSTNAME"]
+	if host == "" {
+		host, _ = os.Hostname()
+	}
 	msg := fmt.Sprintf("[%s] %s: %s", e.Container, title, e.Image)
+	if host != "" {
+		msg += "\nHost: " + host
+	}
+	if details := e.details(); details != "" {
+		msg += "\n" + details
+	}
 	if d.Rollup {
 		title = "Hoist run summary"
 		msg = summary(batch)
@@ -331,6 +347,21 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	switch d.Channel {
 	case "generic":
 		payload = obj{"type": e.Status, "timestamp": ts, "container": e.Container, "image": e.Image, "old_image_id": id(e.OldID), "new_image_id": id(e.NewID), "old_version": e.OldVersion, "new_version": e.NewVersion, "old_revision": e.OldRevision, "new_revision": e.NewRevision}
+		payload["host"] = host
+		for k, v := range map[string]string{"project": e.Project, "service": e.Service, "health": e.Health, "recovery": e.Recovery, "release_url": e.ReleaseURL} {
+			if v != "" {
+				payload[k] = v
+			}
+		}
+		if e.Replicas > 0 {
+			payload["replicas"] = e.Replicas
+		}
+		if e.Duration > 0 {
+			payload["duration_ms"] = e.Duration.Milliseconds()
+		}
+		if e.RollbackAvailable {
+			payload["rollback_available"] = true
+		}
 		if d.Rollup {
 			payload = obj{"type": "rollup", "timestamp": ts, "message": msg}
 		}
@@ -338,14 +369,10 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 			payload = obj{"type": e.Status, "timestamp": ts, "current_version": e.OldVersion, "new_version": e.NewVersion, "release_url": e.Image}
 		}
 	case "discord":
-		host := cfg["HOIST_HOSTNAME"]
-		if host == "" {
-			host, _ = os.Hostname()
-		}
 		color := 3447003
 		if e.Status == "update_failure" {
 			color = 15158332
-		} else if e.Status == "update_success" {
+		} else if e.Status == "update_success" || e.Status == "update_recovered" {
 			color = 3066993
 		}
 		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
@@ -353,17 +380,17 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 			embed["description"] = msg
 		} else {
 			fields := []obj{{"name": "Container", "value": clip(e.Container, 1024)}, {"name": "Image", "value": clip(e.Image, 1024)}, {"name": "Image ID", "value": fmt.Sprintf("%.11s → %.11s", id(e.OldID), id(e.NewID))}}
-			if e.OldVersion != "" && e.NewVersion != "" {
-				fields = append(fields, obj{"name": "Version", "value": clip(e.OldVersion+" → "+e.NewVersion, 1024)})
+			if details := e.details(); details != "" {
+				fields = append(fields, obj{"name": "Details", "value": clip(details, 1024)})
 			}
 			if e.OldRevision != "" && e.NewRevision != "" {
 				fields = append(fields, obj{"name": "Revision", "value": fmt.Sprintf("%.6s → %.6s", e.OldRevision, e.NewRevision)})
 			}
 			embed["fields"] = fields
 		}
-		payload = obj{"username": "Hoist", "embeds": []obj{embed}}
+		payload = obj{"username": "Hoist", "embeds": []obj{embed}, "allowed_mentions": obj{"parse": []string{}}}
 	case "slack":
-		payload = obj{"text": msg}
+		payload = obj{"text": msg, "mrkdwn": false, "unfurl_links": false}
 	case "telegram":
 		d.Endpoint = "https://api.telegram.org/bot" + url.PathEscape(d.Endpoint) + "/sendMessage"
 		payload = obj{"chat_id": d.Room, "text": clip(msg, 4096), "disable_web_page_preview": true}

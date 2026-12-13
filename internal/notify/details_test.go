@@ -1,0 +1,52 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestServiceDetails(t *testing.T) {
+	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_GENERIC_WEBHOOK": "https://generic", "GLOBAL_SLACK_WEBHOOK": "https://slack", "GLOBAL_DISCORD_WEBHOOK": "https://discord", "HOIST_HOSTNAME": "node"}
+	calls := 0
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		var data map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(data)
+		for _, v := range []string{"node", "home", "healthy", "1.2.3", "1.2.4", "https://github.com/example/app/releases"} {
+			if !strings.Contains(string(raw), v) {
+				t.Errorf("%s missing %q in %s", r.Host, v, raw)
+			}
+		}
+		if r.Host == "generic" && (data["duration_ms"] != float64(1500) || data["replicas"] != float64(2) || data["rollback_available"] != true) {
+			t.Error(data)
+		}
+		calls++
+	})
+	e := Event{Key: "app", Status: "update_success", Image: "ghcr.io/example/app:stable", Container: "app-1", Service: "app", Project: "home", Replicas: 2, Health: "healthy", OldVersion: "1.2.3", NewVersion: "1.2.4", Source: "https://github.com/example/app.git", Duration: 1500 * time.Millisecond, RollbackAvailable: true}
+	if err := Deliver(context.Background(), cfg, []Event{e}); err != nil || calls != 3 {
+		t.Fatal(calls, err)
+	}
+}
+
+func TestUnsafeReleaseLinks(t *testing.T) {
+	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_GENERIC_WEBHOOK": "https://generic"}
+	serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) })
+	for i, source := range []string{"https://user:secret@github.com/example/app", "https://github.com/example/app?secret=1", "https://github.com/example/secret", "https://github.com.evil/secret/app", "https://github.com/example/app/releases/tag/secret/../../"} {
+		e := Event{Key: "app", Status: "update_success", Image: "ghcr.io/example/app", Source: source, ReleaseURL: source, NewID: string(rune('a' + i))}
+		if err := Deliver(context.Background(), cfg, []Event{e}); err == nil {
+			t.Fatal("expected failure")
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json"))
+	if err != nil || strings.Contains(string(raw), "secret") {
+		t.Fatal("journal contains unsafe link", err)
+	}
+}
