@@ -6,6 +6,21 @@ Hoist runs against all running containers, checks for newer images, and either r
 
 Inspired by [pullio](https://github.com/hotio/pullio). Existing `org.hotio.pullio.*` labels are supported as-is — no migration required. The `com.sumguy.hoist.*` prefix takes precedence if both are present.
 
+## Go v2 release candidate
+
+The [v2 operations guide](docs/v2-operations.md) covers configuration, scheduling, recovery and downgrade. See the [migration roadmap](docs/go-migration.md) for the release checks. The candidate is opt-in. The original Bash app and its installation and configuration reference remain below for v1 users.
+
+Build with Go 1.23 or newer. The Go binary calls Docker CLI and the Compose plugin. Use a separate output path to preserve the installed version.
+
+```sh
+preview=$(mktemp -d)
+go build -o "$preview/hoist" ./cmd/hoist
+"$preview/hoist" --version
+"$preview/hoist" --check-config --config "$PWD/hoist.conf.example"
+```
+
+**Running the Go executable without flags is live.** Start with `--check-config`, then `--list` and `--dry-run` with your intended config and Docker context. V2 rejects executable shell expressions, requires a private state directory, and refuses ambiguous Compose projects. Keep v1 schedules disabled during v2 live rehearsals. The default installer still targets the stable v1 release.
+
 ## Configuration
 
 Copy `hoist.conf.example` to one of the following locations (first found wins):

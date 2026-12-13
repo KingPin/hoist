@@ -2,7 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## What This Is
+## Go v2 candidate
+
+Build `./cmd/hoist` with Go 1.23 or newer. See [the v2 guide](docs/v2-operations.md) and [tests](tests/README.md). The CLI dispatches to packages under `internal/`. The engine preflights service plans before deployment. Normal invocations are live, so use fixtures for verification and a disposable daemon for integration tests.
+
+## Bash v1 reference
 
 **Hoist** is a single-file Bash script (`hoist.sh`) that auto-updates or notifies about Docker containers managed by Docker Compose. It reads Docker container labels to decide what to do with each running container.
 
