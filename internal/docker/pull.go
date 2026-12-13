@@ -107,28 +107,41 @@ func pulledReference(image string, output []byte) (string, error) {
 	if pinned && pin != digest {
 		return "", errors.New("pulled digest differs from image pin")
 	}
+	return digestRef(repo, digest), nil
+}
+
+func digestRef(repo, digest string) string {
 	if i := strings.LastIndexByte(repo, ':'); i > strings.LastIndexByte(repo, '/') {
 		repo = repo[:i]
 	}
-	return repo + "@" + digest, nil
+	return repo + "@" + digest
+}
+
+func registryArgs(authfile string) ([]string, func(), error) {
+	if authfile == "" {
+		return nil, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "hoist-auth-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	if err = authConfig(dir, authfile); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return []string{"--config", dir}, cleanup, nil
 }
 
 func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, error) {
 	if !s.prepared {
 		return Image{}, errors.New("pull requires preflight")
 	}
-	var args []string
-	if authfile != "" {
-		dir, err := os.MkdirTemp("", "hoist-auth-*")
-		if err != nil {
-			return Image{}, err
-		}
-		defer os.RemoveAll(dir)
-		if err = authConfig(dir, authfile); err != nil {
-			return Image{}, err
-		}
-		args = append(args, "--config", dir)
+	args, cleanup, err := registryArgs(authfile)
+	if err != nil {
+		return Image{}, err
 	}
+	defer cleanup()
 	args = append(args, "pull")
 	if s.Platform != "" {
 		args = append(args, "--platform", s.Platform)
