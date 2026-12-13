@@ -170,6 +170,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 		return nil, err
 	}
 	batches(rows, limit, func(r *Result) string { return r.Service.Project }, func(batch []*Result) {
+		preflight := batchPreflight(c)
 		for _, r := range batch {
 			if r.Status != "" {
 				continue
@@ -182,7 +183,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			r.history = h
 			r.loaded = true
 			r.suppressed = records[r.Key]
-			r.preflight(ctx, c, cfg.Mode)
+			r.preflight(ctx, preflight, cfg.Mode)
 		}
 	})
 	// Different credentials for one tag must not race its pull and inspect.
