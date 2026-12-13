@@ -1,27 +1,48 @@
 #!/usr/bin/env bash
 set -eu
 echo "$*" >> "$HOME/calls"
+printf -v old 'sha256:%064d' 1
+printf -v new 'sha256:%064d' 2
 case "$*" in
-    ps*) echo web ;;
+    ps*) [[ -z "${FAIL_PS:-}" ]] || exit 1; echo web ;;
+    "context show") echo default ;;
+    "version --format "*) echo "29.0 linux/amd64" ;;
+    "compose version --short") echo "2.40.0" ;;
     "inspect web")
-        image=old
-        [[ ! -f "$HOME/up" ]] || image=new
-        jq -nc --arg dir "$HOME" --arg img "$image" --arg decision "${DECISION:-true}" --arg pin "${PIN:-}" --arg paused "${PAUSED:-}" \
-        '[{Id:"web",Name:"/web",Image:$img,State:{Status:"running"},Config:{Image:"test:latest",Labels:{
+        image="$old"
+        version=1.2.2
+        if [[ -f "$HOME/up" ]]; then image="$new"; version=1.2.3; fi
+        jq -nc --arg dir "$HOME" --arg img "$image" --arg version "$version" --arg decision "${DECISION:-true}" --arg pin "${PIN:-}" --arg paused "${PAUSED:-}" \
+        '[{Id:"web",Name:"/web",Image:$img,State:{Status:"running",StartedAt:"2026-01-02T03:04:05Z",Health:{Status:"healthy"}},Config:{Image:"test:latest",Labels:{
          "com.docker.compose.version":"2","com.docker.compose.service":"web","com.docker.compose.project":"demo",
          "com.docker.compose.project.working_dir":$dir,"com.docker.compose.project.config_files":($dir+"/compose.yaml"),
          "com.docker.compose.config-hash":"abc","com.sumguy.hoist.update":$decision,
+         "org.hotio.pullio.notify":"yes","com.sumguy.hoist.notify":"false","org.opencontainers.image.version":$version,
          "com.sumguy.hoist.constraint":$pin,"com.sumguy.hoist.pause_until":$paused}}}]' ;;
     "compose "*"config --format json") echo '{"services":{"web":{"image":"test:latest"}}}' ;;
     "compose "*"config --hash web") echo "web abc" ;;
     "compose "*"ps --all -q web") echo web ;;
-    "image inspect old") echo '[{"Id":"old"}]' ;;
-    "image inspect test@sha256:"*|"image inspect test:latest"|"image inspect new") echo '[{"Id":"new","Config":{"Labels":{"org.opencontainers.image.version":"1.2.3"}}}]' ;;
-    "compose "*" pull "*| "compose pull "*|"pull test:latest") [[ -z "${FAIL_PULL:-}" ]] || exit 1; printf "Digest: sha256:%064d\n" 1 ;;
+    "manifest inspect test:latest") printf '{"schemaVersion":2,"config":{"digest":"%s"}}\n' "$new" ;;
+    "image inspect $old") printf '[{"Id":"%s","Config":{"Labels":{"org.opencontainers.image.version":"1.2.2"}}}]\n' "$old" ;;
+    "image inspect test@sha256:"*|"image inspect test:latest"|"image inspect $new")
+        printf '[{"Id":"%s","Config":{"Labels":{"org.opencontainers.image.version":"1.2.3"}}}]\n' "$new" ;;
+    "image ls --no-trunc --format {{.ID}} --filter reference=hoist-retained:"*)
+        tag=${7#reference=}
+        [[ "$tag" =~ ^hoist-retained:[0-9a-f]{64}$ ]]
+        if [[ -f "$HOME/$tag" ]]; then cat "$HOME/$tag"; fi ;;
+    "image tag "*" hoist-retained:"*)
+        [[ "$4" =~ ^hoist-retained:[0-9a-f]{64}$ ]]
+        echo "$3" > "$HOME/$4" ;;
+    "image rm --no-prune hoist-retained:"*)
+        [[ "$4" =~ ^hoist-retained:[0-9a-f]{64}$ ]]
+        rm "$HOME/$4" ;;
+    "compose "*" pull "*|"compose pull "*|"pull test:latest") [[ -z "${FAIL_PULL:-}" ]] || exit 1; printf "Digest: sha256:%064d\n" 3 ;;
     "compose "*"up "*)
         [[ "$*" == *"--no-deps"* ]]
         if [[ "$*" == *"-f - "* ]]; then
-            jq -e '.services.web.image=="new"' > /dev/null
+            target=$(jq -er '.services.web.image')
+            if [[ "$target" == "$old" ]]; then rm "$HOME/up"; exit 0; fi
+            [[ "$target" == "$new" ]]
         fi
         touch "$HOME/up" ;;
     *) exit 42 ;;
