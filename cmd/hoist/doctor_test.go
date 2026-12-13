@@ -61,7 +61,7 @@ esac`,
 		t.Fatal(err, findings)
 	}
 	text := fmt.Sprint(findings)
-	for _, want := range []string{"one/app", "no health check", "rollback", "0600", "linux/amd64"} {
+	for _, want := range []string{"one/app", "1 discovered service, 1 selected service", "no health check", "rollback", "0600", "linux/amd64"} {
 		if !strings.Contains(text, want) {
 			t.Error(want, findings)
 		}
