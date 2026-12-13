@@ -6,7 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/KingPin/hoist/master/install.sh | less
 #
 # Env vars:
-#   HOIST_VERSION         Set v2.0.0-rc.6 to opt into Go. Default: latest script release.
+#   HOIST_VERSION         Set v2.0.0-rc.6 to opt into Go. Default: latest stable release.
 #   INSTALL_DIR           Where to install the binary. Default: /usr/local/bin
 #   CONFIG_DIR            Where to install config files. Default: /etc/hoist
 #   HOIST_NONINTERACTIVE  Set to 1 to skip the post-install scheduling prompt.
@@ -58,6 +58,17 @@ _sudo_if_needed() {
 
 command -v curl >/dev/null 2>&1 || err "curl is required"
 command -v docker >/dev/null 2>&1 || warn "docker not found — install it before running hoist"
+if [[ -z $HOIST_VERSION ]]; then
+    # Resolve once so the executable, config and checksums all use one stable tag.
+    latest=$(curl --proto =https -fsSL --max-time 30 --connect-timeout 10 \
+        -o /dev/null -w '%{url_effective}' "https://github.com/${HOIST_REPO}/releases/latest") \
+        || err "cannot resolve the latest release; set HOIST_VERSION to an explicit tag"
+    HOIST_VERSION=${latest##*/}
+    [[ $HOIST_VERSION =~ ^v[12]\.[0-9]+\.[0-9]+$ ]] || err "expected a stable v1 or v2 release tag"
+    if [[ $HOIST_VERSION == v1.* && -f $INSTALL_DIR/hoist ]]; then
+        [[ $(head -c 2 "$INSTALL_DIR/hoist") == '#!' ]] || err "refusing an implicit downgrade to Bash; set HOIST_VERSION explicitly"
+    fi
+fi
 asset=hoist.sh
 case "$HOIST_VERSION" in
     v2.*)
@@ -72,7 +83,7 @@ case "$HOIST_VERSION" in
             *) err "unsupported architecture" ;;
         esac
         asset="hoist-${os}-${arch}" ;;
-    ""|v1.*)
+    v1.*)
         command -v jq >/dev/null 2>&1 || warn "v1 requires jq"
         if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
             warn "v1 requires Bash 4.4 or newer"
@@ -80,13 +91,8 @@ case "$HOIST_VERSION" in
     *) err "expected a v1 or v2 release tag" ;;
 esac
 
-if [[ -n $HOIST_VERSION ]]; then
-    url_prefix="https://github.com/${HOIST_REPO}/releases/download/${HOIST_VERSION}"
-    info "Installing hoist ${HOIST_VERSION}"
-else
-    url_prefix="https://github.com/${HOIST_REPO}/releases/latest/download"
-    info "Installing hoist (latest release)"
-fi
+url_prefix="https://github.com/${HOIST_REPO}/releases/download/${HOIST_VERSION}"
+info "Installing hoist ${HOIST_VERSION}"
 
 tmp=$(mktemp -d -t hoist.XXXXXX 2>/dev/null) \
     || tmp=$(mktemp -d "${TMPDIR:-/tmp}/hoist.XXXXXX") \

@@ -8,6 +8,10 @@ setup(){
  export PATH="$INSTALL_DIR:$PATH"
  cat >"$INSTALL_DIR/curl" <<'CURL'
 #!/usr/bin/env bash
+if [[ ${!#} == */releases/latest ]]; then
+    printf '%s' "https://github.com/KingPin/hoist/releases/tag/$LATEST_TAG"
+    exit 0
+fi
 while [[ "$1" != "-o" ]];do shift;done
 file=$2
 asset=${3##*/}
@@ -27,7 +31,7 @@ if [[ $1 == --check-config ]];then
 elif [[ $1 == --cron ]];then
  printf '%s\n' "$@" >"$CONFIG_DIR/cron.args"
 else
- echo "hoist $HOIST_VERSION"
+ echo "hoist ${HOIST_VERSION:-$LATEST_TAG}"
 fi
 BIN
  ;;
@@ -125,4 +129,20 @@ CURL
  cmp "$INSTALL_DIR/hoist" "$BATS_TEST_DIRNAME/../hoist.sh"
  "$INSTALL_DIR/hoist" --dry-run
  ! grep -Ev '^(ps|inspect|image inspect|compose .* (config|ps)) ' "$HOME/calls"
+}
+
+@test "unpinned installer selects only stable tags and never silently downgrades Go to Bash" {
+    unset HOIST_VERSION
+    LATEST_TAG=v1.9.2 run bash "$installer"
+    [ "$status" -eq 0 ]
+    grep -qx hoist.sh "$CONFIG_DIR/downloads"
+    LATEST_TAG=v2.0.0 run bash "$installer"
+    [ "$status" -eq 0 ]
+    grep -Eq '^hoist-(linux|darwin)-(amd64|arm64)$' "$CONFIG_DIR/downloads"
+    echo binary > "$INSTALL_DIR/hoist"
+    for tag in v1.9.2 v2.0.0-rc.7 v2.bad; do
+        LATEST_TAG="$tag" run bash "$installer"
+        [ "$status" -ne 0 ]
+        grep -qx binary "$INSTALL_DIR/hoist"
+    done
 }
