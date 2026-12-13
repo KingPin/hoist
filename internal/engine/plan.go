@@ -130,6 +130,9 @@ func Preview(plan []PlanEntry, opts config.Options) error {
 	counts := map[string]int{}
 	var errs []error
 	for _, p := range plan {
+		if p.Err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", p.Selected[0], p.Err))
+		}
 		if list {
 			var policies []string
 			for _, pair := range [][2]string{{"pause_until", "paused"}, {"constraint", "pin"}, {"group", "group"}} {
@@ -159,9 +162,7 @@ func Preview(plan []PlanEntry, opts config.Options) error {
 			continue
 		}
 		counts[p.Status]++
-		if p.Err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", p.Selected[0], p.Err))
-		}
+
 		if p.Status != "" {
 			log.Printf("%s: %s", p.Selected[0], p.Status)
 			continue
