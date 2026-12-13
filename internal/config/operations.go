@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -97,8 +98,21 @@ func (o Options) validateSettings() error {
 	default:
 		return errors.New("invalid LOG_LEVEL")
 	}
-	if o["METRICS_FILE"] != "" && o["METRICS_FILE"] == o["LOG_FILE"] {
-		return errors.New("METRICS_FILE and LOG_FILE must differ")
+	paths := map[string]bool{o["CONFIG"]: true}
+	for _, key := range []string{"LOG_FILE", "METRICS_FILE"} {
+		if o[key] == "" {
+			continue
+		}
+		path, err := filepath.Abs(o[key])
+		if err != nil {
+			return err
+		}
+		base := filepath.Base(path)
+		reserved := base == "hoist.lock" || base == "delivery-v2.json" || base == "release-v2.json" || strings.HasPrefix(base, "history-") || strings.HasPrefix(base, "service-")
+		if paths[path] || filepath.Dir(path) == filepath.Clean(o["CACHE_LOCATION"]) && reserved {
+			return fmt.Errorf("%s conflicts with a Hoist file", key)
+		}
+		paths[path] = true
 	}
 	return ValidatePolicies(o["NOTIFY_POLICIES"])
 }

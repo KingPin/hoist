@@ -28,3 +28,13 @@ func TestModesAndSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsafeOutput(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	for _, out := range []string{p, filepath.Join(filepath.Dir(p), "hoist.lock")} {
+		os.WriteFile(p, []byte("CACHE_LOCATION="+filepath.Dir(p)+"\nMETRICS_FILE="+out+"\n"), 0600)
+		if _, err := Parse([]string{"--config", p}, "hoist"); err == nil {
+			t.Fatal("would overwrite configuration or lock", out)
+		}
+	}
+}
