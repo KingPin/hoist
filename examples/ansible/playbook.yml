@@ -1,7 +1,7 @@
 ---
 # Hoist deployment playbook.
 #
-# Installs hoist.sh from a GitHub release, drops a managed config under
+# Installs the Go executable from a GitHub release, drops a managed config under
 # /etc/hoist/, creates the cache directory, and (optionally) installs a
 # scheduled run via `hoist --cron install`.
 #
@@ -9,7 +9,7 @@
 #   ansible-playbook -i inventory.example.ini playbook.yml --become
 #
 # Override variables on the command line or in your inventory:
-#   ansible-playbook ... -e hoist_version=v1.3.0 -e hoist_schedule=hourly
+#   ansible-playbook ... -e hoist_version=v2.0.0-rc.1 -e hoist_schedule=hourly
 #
 # See README.md in this directory for the full variable reference.
 
@@ -19,13 +19,14 @@
 
   vars:
     # ---- Required-ish (have sensible defaults) ----
-    hoist_version: "latest"            # e.g. "v1.3.0" to pin; "latest" tracks the newest release
+    hoist_version: "v2.0.0-rc.1"
     hoist_install_dir: "/usr/local/bin"
     hoist_config_dir: "/etc/hoist"
     hoist_cache_dir: "/var/cache/hoist"
 
     # ---- Schedule ----
-    hoist_install_schedule: true       # set false to skip cron/systemd setup
+    hoist_apply: false                # preview only unless explicitly enabled
+    hoist_install_schedule: false     # separate opt-in for unattended runs
     hoist_schedule: "daily"            # preset (30min|hourly|6hourly|daily|weekly) or raw cron / OnCalendar
     hoist_user: "root"                 # user the scheduled run executes as; must be in `docker` group if non-root
     hoist_backend: "systemd"           # "systemd" or "cron". Required when both are installed on the host.
@@ -41,58 +42,106 @@
 
     # ---- Release URL (rarely changed) ----
     _hoist_release_base: "https://github.com/KingPin/hoist/releases"
-    _hoist_url: >-
-      {{ (_hoist_release_base ~ '/latest/download/hoist.sh')
-         if hoist_version == 'latest'
-         else (_hoist_release_base ~ '/download/' ~ hoist_version ~ '/hoist.sh') }}
+    _hoist_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    _hoist_url: "{{ _hoist_release_base }}/download/{{ hoist_version }}/hoist-linux-{{ _hoist_arch }}"
 
-    # Optional: pin a SHA256 for the binary. Format: "sha256:<hex>".
-    # When unset, get_url skips checksum verification — fine for tracking
-    # latest, recommended to set when pinning a version. Grab the hash from:
-    #   https://github.com/KingPin/hoist/releases/download/<tag>/hoist.sh.sha256
+    # Override the release checksum with a trusted local pin if desired.
     # hoist_sha256: "sha256:<64-hex-chars>"
 
   pre_tasks:
-    - name: Validate backend value
+    - name: Validate platform, release and schedule backend
       ansible.builtin.assert:
         that:
+          - ansible_facts['system'] == 'Linux'
+          - ansible_facts['architecture'] in ['x86_64', 'aarch64']
+          - hoist_version is match('^v2[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?$')
           - hoist_backend in ['systemd', 'cron']
-        fail_msg: "hoist_backend must be 'systemd' or 'cron' (got '{{ hoist_backend }}')"
-
-    - name: Ensure required runtime tools are installed
-      ansible.builtin.package:
-        name:
-          - jq
-          - curl
-        state: present
 
   tasks:
-    - name: Install hoist binary from GitHub release
-      ansible.builtin.get_url:
-        url: "{{ _hoist_url }}"
-        dest: "{{ hoist_install_dir }}/hoist"
-        mode: "0755"
-        checksum: "{{ hoist_sha256 | default(omit) }}"
-        force: "{{ hoist_version == 'latest' }}"
-
-    - name: Ensure /etc/hoist exists
-      ansible.builtin.file:
-        path: "{{ hoist_config_dir }}"
+    - name: Stage candidate away from scheduled paths
+      ansible.builtin.tempfile:
         state: directory
-        mode: "0755"
+        prefix: hoist-preview-
+      register: stage
 
-    - name: Render /etc/hoist/hoist.conf
-      ansible.builtin.template:
-        src: hoist.conf.j2
-        dest: "{{ hoist_config_dir }}/hoist.conf"
-        mode: "0644"
+    - name: Preview before switching versions
+      block:
+        - name: Allow the scheduled user to traverse the staging directory
+          ansible.builtin.file:
+            path: "{{ stage.path }}"
+            mode: "0711"
 
-    - name: Ensure cache directory exists
-      ansible.builtin.file:
-        path: "{{ hoist_cache_dir }}"
-        state: directory
-        owner: "{{ hoist_user }}"
-        mode: "0755"
+        - name: Download and verify candidate
+          ansible.builtin.get_url:
+            url: "{{ _hoist_url }}"
+            dest: "{{ stage.path }}/hoist"
+            mode: "0755"
+            checksum: "{{ hoist_sha256 | default('sha256:' ~ _hoist_url ~ '.sha256') }}"
+
+        - name: Render and validate candidate config
+          ansible.builtin.template:
+            src: hoist.conf.j2
+            dest: "{{ stage.path }}/hoist.conf"
+            mode: "0600"
+            owner: "{{ hoist_user }}"
+            validate: "{{ stage.path }}/hoist --check-config --config %s"
+          no_log: true
+
+        - name: Preview eligibility as the scheduled account
+          become_user: "{{ hoist_user }}"
+          ansible.builtin.command:
+            argv:
+              - "{{ stage.path }}/hoist"
+              - "--config"
+              - "{{ stage.path }}/hoist.conf"
+              - "--dry-run"
+          register: preview
+          changed_when: false
+
+        - name: Show candidate preview
+          ansible.builtin.debug:
+            var: preview.stdout_lines
+
+        - name: Apply the reviewed candidate
+          when: hoist_apply | bool
+          block:
+            - name: Ensure install and config directories exist
+              ansible.builtin.file:
+                path: "{{ item }}"
+                state: directory
+              loop:
+                - "{{ hoist_install_dir }}"
+                - "{{ hoist_config_dir }}"
+
+            - name: Ensure private cache directory exists
+              ansible.builtin.file:
+                path: "{{ hoist_cache_dir }}"
+                state: directory
+                owner: "{{ hoist_user }}"
+                mode: "0700"
+
+            - name: Back up and replace managed config
+              ansible.builtin.template:
+                src: hoist.conf.j2
+                dest: "{{ hoist_config_dir }}/hoist.conf"
+                mode: "0600"
+                owner: "{{ hoist_user }}"
+                validate: "{{ stage.path }}/hoist --check-config --config %s"
+                backup: true
+              no_log: true
+
+            - name: Back up and replace existing executable
+              ansible.builtin.copy:
+                remote_src: true
+                src: "{{ stage.path }}/hoist"
+                dest: "{{ hoist_install_dir }}/hoist"
+                mode: "0755"
+                backup: true
+      always:
+        - name: Remove staged files
+          ansible.builtin.file:
+            path: "{{ stage.path }}"
+            state: absent
 
     # `hoist --cron install` is safe to re-run (idempotent on disk via the
     # `# Managed by hoist --cron install` marker), but it always rewrites the
@@ -103,6 +152,8 @@
       ansible.builtin.command:
         argv:
           - "{{ hoist_install_dir }}/hoist"
+          - "--config"
+          - "{{ hoist_config_dir }}/hoist.conf"
           - "--cron"
           - "install"
           - "--schedule"
@@ -113,15 +164,17 @@
           - "{{ hoist_backend }}"
       register: hoist_cron
       changed_when: "'Installed' in hoist_cron.stdout"
-      when: hoist_install_schedule | bool
+      when: hoist_apply | bool and hoist_install_schedule | bool
 
     - name: Verify scheduled run is healthy
       ansible.builtin.command:
         argv:
           - "{{ hoist_install_dir }}/hoist"
+          - "--config"
+          - "{{ hoist_config_dir }}/hoist.conf"
           - "--cron"
           - "status"
       register: hoist_cron_status
       changed_when: false
       failed_when: hoist_cron_status.rc != 0
-      when: hoist_install_schedule | bool
+      when: hoist_apply | bool and hoist_install_schedule | bool

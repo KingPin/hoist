@@ -1,0 +1,55 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParse(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	t.Setenv("HOIST_CONFIG", p)
+	t.Setenv("SECRET", "key")
+	if _, err := Parse(nil, "hoist"); err == nil {
+		t.Fatal("missing file")
+	}
+	for _, s := range []string{"TAG=$(secret)", "TAG=foo;secret", "PARALLEL=-1", "GLOBAL_GENERIC_WEBHOOK=secret", "TAG=${BAD:-secret}", "MAINTENANCE_WINDOW=24:30-25:00"} {
+		os.WriteFile(p, []byte(s), 0600)
+		if _, err := Parse(nil, "hoist"); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("unsafe input %q: %v", s, err)
+		}
+	}
+	os.WriteFile(p, []byte("GLOBAL_GENERIC_WEBHOOK=\"https://test/?token=${SECRET}\" # ok\nTAG=one\nLOG_FILE='a $b'\n"), 0600)
+	o, err := Parse([]string{"--tag=two", "--parallel", "2", "--dry-run"}, "hoist")
+	if err != nil || o["TAG"] != "two" || o["GLOBAL_GENERIC_WEBHOOK"] != "https://test/?token=key" || o["LOG_FILE"] != "a $b" || o["VERBOSE"] != "true" {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"", "--dry-run"}, {"--parallel", "--list"}, {"--tag="}, {"--cron", "install", "--update"}, {"--update", "--list"}, {"--parallel", "-1"}} {
+		if _, err := Parse(args, "hoist"); err == nil {
+			t.Error(args)
+		}
+	}
+}
+
+func TestCronFlags(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	os.WriteFile(p, []byte("TAG=fromfile\nPARALLEL=3\n"), 0600)
+	t.Setenv("HOIST_CONFIG", p)
+	if _, err := Parse([]string{"--docker-host", "tcp://other"}, "hoist"); err == nil {
+		t.Fatal("scheduler flags bypassed mode check")
+	}
+	o, err := Parse([]string{"--cron", "print", "--only", "app"}, "hoist")
+	if err != nil || o["TAG"] != "" || o["PARALLEL"] != "" || o["ONLY"] != "app" {
+		t.Fatal("implicit config values frozen into schedule", err)
+	}
+}
+
+func TestChannelList(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	os.WriteFile(p, []byte("WEBHOOK_ROLLUP_CHANNELS='discord, slack, generic'\n"), 0600)
+	o, err := Parse([]string{"--config", p}, "hoist")
+	if err != nil || o["WEBHOOK_ROLLUP_CHANNELS"] != "discord,slack,generic" {
+		t.Fatal(err)
+	}
+}

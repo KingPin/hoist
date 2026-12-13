@@ -1,0 +1,41 @@
+name: Test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: tests/bats/bin/bats tests/
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: Run CLI compatibility tests against Go
+        run: |
+          go build -o "$RUNNER_TEMP/hoist" ./cmd/hoist
+          HOIST_BIN="$RUNNER_TEMP/hoist" tests/bats/bin/bats tests/cli.bats tests/install.bats
+      - name: Test against a fresh nested Docker daemon
+        run: |
+          container=$(docker run -d --privileged -e DOCKER_TLS_CERTDIR= -p 127.0.0.1::2375 docker:dind)
+          trap 'docker rm -f "$container"' EXIT
+          HOIST_TEST_DOCKER_HOST="tcp://$(docker port "$container" 2375/tcp)"
+          export HOIST_TEST_DOCKER_HOST
+          for _ in {1..45}; do
+            docker -H "$HOIST_TEST_DOCKER_HOST" info >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker -H "$HOIST_TEST_DOCKER_HOST" info
+          go test -count=1 -tags=integration ./tests/integration -v

@@ -1,0 +1,100 @@
+# Hoist v2 operations and migration
+
+Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
+
+## Try v2 alongside v1
+
+1. Save the current executable, config, schedule and private state. Record the Docker endpoint, project names, Compose files and environment used to create the services. Keep v1's Bash and jq dependencies available for downgrade.
+2. Build a separate executable from this checkout with Go, or install a published v2 tag into a separate directory. Runtime requires Docker CLI and the Compose plugin. The bootstrap installer also uses Bash, curl and sha256sum or shasum.
+3. Prepare a separate config file. Set `UPDATE_CHECK=off` and `PRUNE_IMAGES=false` for the rehearsal. Use a private persistent directory for `CACHE_LOCATION`. Disable any existing schedule before live testing. Never run both versions live against one fleet.
+
+From a source checkout, the following commands create a private preview directory and validate a fresh configuration.
+
+```bash
+preview=$(mktemp -d)
+go build -o "$preview/hoist" ./cmd/hoist
+install -m 0600 hoist.conf.example "$preview/hoist.conf"
+printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
+"$preview/hoist" --version
+"$preview/hoist" --check-config --config "$preview/hoist.conf"
+```
+
+For a published release, use the v2-aware installer from this checkout. Substitute an available release tag. The example tag does not imply a release has been published.
+
+```bash
+HOIST_VERSION=v2.0.0-rc.1 HOIST_NONINTERACTIVE=1 \
+  INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
+  bash ./install.sh
+```
+
+The installer selects `hoist-<os>-<arch>` for Linux or macOS on amd64 or arm64, verifies its SHA256 and version, and checks existing config files before replacing an executable. It seeds a missing config with mode 0600 when the release includes an example. If a binary already exists at the install path, a v2 install saves it as `hoist.previous`. A subsequent installation can overwrite that backup. Keep a separate copy of v1.
+
+## Migrate configuration and preview
+
+The first config found wins in this order — `--config PATH`, `HOIST_CONFIG`, `hoist.conf` beside the executable, then `/etc/hoist/hoist.conf`. Explicit paths must be readable. A custom installer `CONFIG_DIR` does not add another search path. Pass it explicitly to both the CLI and scheduler. CLI settings take precedence over the file.
+
+Use one assignment per line. Use single quotes for literal tokens and double quotes for environment references. Replace shell commands, functions, `export` statements and computed defaults with concrete values or environment variables defined for the scheduled process. Missing variables and unsupported assignments fail validation. Keep the file readable only by the intended account and restrict who can modify it.
+
+```ini
+CACHE_LOCATION="${HOME}/.local/state/hoist"
+OPERATION_TIMEOUT=600
+PARALLEL=2
+UPDATE_CHECK=off
+PRUNE_IMAGES=false
+```
+
+After adapting a copy of the v1 config, run these checks as the account that will run Hoist.
+
+```bash
+bin="$HOME/.local/hoist-v2/bin/hoist"
+conf="$HOME/.config/hoist-v2/hoist.conf"
+"$bin" --config "$conf" --check-config
+"$bin" --config "$conf" --list
+"$bin" --config "$conf" --dry-run
+```
+
+The list shows running containers and the last acknowledged notification digest. Dry-run reports eligibility without pulling. It cannot prove image availability, deployment success or rollback. Check the result with your normal `--tag`, `--only` and `--exclude` selectors. Keep all replicas of a service together. Test a live run only on the isolated daemon. Inspect [scheduled command generation](scheduling.md) before switching schedules.
+
+## What changes during a live run
+
+- Hoist discovers running containers. The update unit is a Compose project, working directory and service. The account must have local access to the original ordered Compose files and interpolation inputs, even for a remote daemon. Missing files, changed configuration, inconsistent replicas or a partial replica selection can block deployment. Reconcile the project with its normal deployment process before retrying.
+- Preflight checks selected members of a group before making changes. A pause, constraint hold or failed check can block siblings. A failure during deployment stops subsequent changes in that group. Earlier successful changes remain in place.
+- Hoist evaluates the pulled image, deploys by image ID with an override, preserves scale and checks replica IDs and running state. It avoids rebuilding, pulling again or recreating dependencies. Set `com.sumguy.hoist.healthcheck.wait=true` to wait for every replica's health check. Without a Docker health check, running state is the best available signal. The default service deadline is 120 seconds, polled every two seconds.
+- Rollback is opt-in through `com.sumguy.hoist.rollback=true` or `ROLLBACK_DEFAULT=true`. It requires the prior image and verifies recovery. Even a successful rollback leaves the failed update visible. Image rollback cannot undo database migrations, volume changes or external side effects.
+- The default `PRUNE_IMAGES=true` can remove dangling images across the daemon, including images unrelated to a filtered run. Set it to false when retaining previous images matters.
+
+## Hooks and trust
+
+Only manage projects whose labels, files and hooks you trust. Hook labels name programs on the Hoist host that run as the Hoist account. Supply an absolute executable path and whitespace-separated arguments. Use a wrapper script for quoting, spaces, pipelines or redirection.
+
+The update hook runs after stopping the service and before recreation. A failed stop or nonzero hook exit prevents deployment. After a failed hook Hoist attempts to restart the stopped service. Use idempotent hooks and preserve independent migration logs. `OPERATION_TIMEOUT` defaults to 600 seconds per Docker command or update hook. The notification hook uses `CURL_TIMEOUT`, default 30 seconds.
+
+Both hook types receive `HOIST_CONTAINER`, `HOIST_IMAGE`, `HOIST_COMPOSE_SERVICE`, `HOIST_COMPOSE_WORKDIR` and the `HOIST_OLD_` and `HOIST_NEW_` variants of `IMAGE_ID`, `VERSION` and `REVISION`. Image IDs omit the `sha256:` prefix. The named container represents the service.
+
+## Recover after interruption
+
+The default cache is `/tmp/hoist-<uid>`. Temporary-directory cleanup can erase safety records. Prefer a persistent absolute directory owned by the running account with mode 0700. Use a separate directory per daemon. The live run holds `hoist.lock`. Never unlink a held lock to start another run.
+
+| File | What to check |
+| --- | --- |
+| `service-<key>.json` | Service-specific phase, previous ID and candidate ID. A record can block another change. |
+| `delivery-v2.json` | Pending notifications and deduplication state. Keep private even though route credentials are omitted. |
+| `release-v2.json` | Release check time, latest version and the version already announced. |
+
+For an interrupted hook, deployment or rollback, pause the schedule and verify that no worker or daemon operation is still changing the service. Use the exact filename in the error. Compare the stored IDs against **all** replicas, including stopped containers. Check hook logs and application data before deciding whether a migration completed. Restore or finish the service manually when needed. Only after confirming consistency and that replay is safe, move the affected record to a private backup outside the cache and repeat the preview. Never clear the entire directory to bypass a blocked service.
+
+A `known_bad` record follows a detected unhealthy candidate and verified rollback. The same candidate remains suppressed and the run reports failure. A new candidate can proceed through preflight. To retry the same image after correcting an external cause, follow the same controlled recovery procedure.
+
+## Delivery and release checks
+
+Enable `com.sumguy.hoist.notify=true` on services that should notify. Global routes cover Discord, Slack, generic JSON, Telegram, Gotify, ntfy, Teams and Matrix. For label-specified ntfy or Matrix endpoints supply the matching bearer token in labels when required. Hoist does not forward the global token to an endpoint supplied by a label. Webhooks reject redirects. Use the final URL.
+
+Rollups use the global destination for listed channels when configured. Discord and Telegram summaries limit long messages and show how many entries were omitted. Acknowledgement is per destination. A later run can retry a failed delivery even when the image is already deployed. A crash after acceptance but before local acknowledgement can cause a duplicate. A changed endpoint or credential may leave the original route unavailable. Inspect the journal and reconcile missing messages before retiring credentials. Never share journal contents publicly.
+
+When configured, Healthchecks.io receives a start ping and a success or failure ping for a live run inside the maintenance window. Outside that window, Hoist skips service updates and sends only a success ping. A delivery failure is logged as `notify_failed` separately from deployment status.
+
+Hoist release checks happen before the maintenance window check, so the window does not prevent an unattended executable replacement. `UPDATE_CHECK=notify` checks the latest GitHub release and announces newer versions through configured Discord, Slack and generic webhooks. `update` also allows unattended replacement. The default check cache lasts six hours. `--force-update-check` refreshes it and `--update` explicitly checks for an upgrade. Use a pinned installer tag to select a prerelease.
+
+## Downgrade
+
+Stop the v2 schedule and wait for active work to finish. Reconcile any interrupted service records and pending hooks before restarting v1. Restore the saved executable, original v1 config and scheduler files together. Confirm `hoist --version`, the Docker target and the selected account before enabling exactly one schedule. Keep v2 state for investigation. Switching binaries does not restore container images or application data, and separate v1 and v2 notification histories can cause repeat messages.

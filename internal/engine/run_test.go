@@ -1,0 +1,145 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"github.com/KingPin/hoist/internal/config"
+	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/internal/state"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fake struct {
+	services                      []docker.Service
+	pulls, deploys, starts        atomic.Int32
+	unhealthy, failStop, failPull bool
+}
+
+func (f *fake) Discover(context.Context) ([]docker.Service, error) { return f.services, nil }
+func (f *fake) Preflight(context.Context, *docker.Service) error   { return nil }
+func (f *fake) Pull(_ context.Context, s docker.Service, _ string) (docker.Image, error) {
+	f.pulls.Add(1)
+	if f.failPull && s.Name == "b" {
+		return docker.Image{}, errors.New("pull")
+	}
+	return docker.Image{ID: "new", Version: "1.0.0"}, nil
+}
+func (f *fake) Deploy(ctx context.Context, s docker.Service, img docker.Image) error {
+	f.deploys.Add(1)
+	return nil
+}
+func (f *fake) WaitHealthy(ctx context.Context, s docker.Service, d time.Duration, img docker.Image) error {
+	if f.unhealthy && f.deploys.Load() == 1 {
+		return docker.ErrUnhealthy
+	}
+	return nil
+}
+func (f *fake) Stop(context.Context, docker.Service) error {
+	if f.failStop {
+		return errors.New("stop")
+	}
+	return nil
+}
+func (f *fake) Start(context.Context, docker.Service) error { f.starts.Add(1); return nil }
+func fixture(t *testing.T) (*fake, config.Options) {
+	dir := t.TempDir()
+	f := &fake{}
+	for _, name := range []string{"a", "b"} {
+		f.services = append(f.services, docker.Service{Project: name, Name: name, WorkDir: dir, Image: name, Current: docker.Image{ID: "old"}, Replicas: []docker.Container{{Name: name}}, Labels: map[string]string{"com.sumguy.hoist.group": "both", "com.sumguy.hoist.update": "yes", "com.sumguy.hoist.healthcheck.wait": "true"}})
+	}
+	return f, config.Options{"CACHE_LOCATION": dir, "PARALLEL": "4", "ROLLBACK_DEFAULT": "true", "OPERATION_TIMEOUT": "2", "HEALTHCHECK_TIMEOUT": "2", "HEALTHCHECK_INTERVAL": "1"}
+}
+func TestGroupPreflight(t *testing.T) {
+	f, o := fixture(t)
+	f.failPull = true
+	r, err := Run(context.Background(), f, o)
+	if err == nil || f.deploys.Load() != 0 || r[0].Status != "group_aborted" {
+		t.Fatal(r, err)
+	}
+	f.failPull = false
+	f.services[1].Labels["com.sumguy.hoist.constraint"] = ">2"
+	r, err = Run(context.Background(), f, o)
+	if err != nil || f.deploys.Load() != 0 || r[1].Status != "constraint_blocked" {
+		t.Fatal(r, err)
+	}
+}
+func TestApply(t *testing.T) {
+	f, o := fixture(t)
+	f.unhealthy = true
+	r, err := Run(context.Background(), f, o)
+	if err == nil || f.deploys.Load() != 2 || r[0].Recovery != "rolled_back" || r[1].Status != "group_aborted" {
+		t.Fatal(r, err)
+	}
+	r, err = Run(context.Background(), f, o)
+	if err == nil || f.deploys.Load() != 2 || r[0].Status != "known_bad" {
+		t.Fatal(r, err)
+	}
+}
+func TestInterruptedHook(t *testing.T) {
+	f, o := fixture(t)
+	dir := o["CACHE_LOCATION"]
+	hook := filepath.Join(dir, "hook")
+	os.WriteFile(hook, []byte("#!/bin/sh\nexit 42\n"), 0700)
+	f.services[0].Labels["com.sumguy.hoist.script.update"] = hook
+	f.failStop = true
+	_, err := Run(context.Background(), f, o)
+	if err == nil || f.deploys.Load() != 0 || f.starts.Load() != 0 {
+		t.Fatal(err)
+	}
+	f.failStop = false
+	_, err = Run(context.Background(), f, o)
+	if err == nil || f.deploys.Load() != 0 || f.starts.Load() != 1 {
+		t.Fatal(err)
+	}
+	key := state.Key("a", dir, "a")
+	if err := state.Save(dir, key, state.Record{Phase: "hook", Candidate: "new", Previous: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Run(context.Background(), f, o)
+	if err == nil || f.starts.Load() != 1 || f.deploys.Load() != 0 {
+		t.Fatal(err)
+	}
+}
+
+func TestKilledHookAndStoppedService(t *testing.T) {
+	f, o := fixture(t)
+	hook := filepath.Join(o["CACHE_LOCATION"], "hook")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nkill -KILL $$\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.services[0].Labels["com.sumguy.hoist.script.update"] = hook
+	if _, err := Run(context.Background(), f, o); err == nil {
+		t.Fatal("expected hook failure")
+	}
+	if _, err := Run(context.Background(), f, o); err == nil || f.starts.Load() != 1 {
+		t.Error("repeated interrupted hook", err)
+	}
+	f.services = f.services[1:]
+	if _, err := Run(context.Background(), f, o); err == nil || f.deploys.Load() != 0 {
+		t.Error("missing stopped service did not block update", err)
+	}
+}
+
+type badRecovery struct{ *fake }
+
+func (f badRecovery) WaitHealthy(_ context.Context, _ docker.Service, _ time.Duration, img docker.Image) error {
+	if img.ID == "new" {
+		return docker.ErrUnhealthy
+	}
+	return errors.New("unhealthy old replica")
+}
+
+func TestRollbackFailure(t *testing.T) {
+	f, o := fixture(t)
+	rows, err := Run(context.Background(), badRecovery{f}, o)
+	if err == nil || rows[0].Recovery != "rollback_failed" || rows[1].Status != "group_aborted" {
+		t.Fatal(rows, err)
+	}
+	if _, err = Run(context.Background(), f, o); err == nil || f.deploys.Load() != 2 {
+		t.Fatal("unverified recovery was ignored")
+	}
+}

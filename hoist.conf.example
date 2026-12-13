@@ -1,21 +1,30 @@
-# hoist.conf — copy to hoist.conf, /etc/hoist/hoist.conf, or set HOIST_CONFIG=/path/to/this
+# Hoist v2 — copy to hoist.conf and protect it with mode 0600.
 #
-# Config is loaded at startup. CLI flags override config values.
-# Discovery order: $HOIST_CONFIG → ./hoist.conf → /etc/hoist/hoist.conf
+# One KEY=value per line. Single quotes are literal. Double quotes allow
+# $NAME and ${NAME} environment references. No shell commands or substitutions.
+# CLI flags override file values. An explicit path must exist and be readable.
+# Discovery order: --config PATH → $HOIST_CONFIG → hoist.conf beside the
+# executable → /etc/hoist/hoist.conf
 
-# Number of containers to process in parallel (default: 1)
+# Maximum concurrent workers (default 1, values 0 and 1 run serially).
 # PARALLEL=4
 
 # Directory for lock/cache/notification state files. The default resolves to a
 # per-user private dir (/tmp/hoist-<uid>, mode 0700) so runs by different users
 # on the same host (e.g. root and a rootless-docker user) don't collide on
-# root-owned files in a shared /tmp. Set an explicit path to override.
+# root-owned files in a shared /tmp. Use a persistent absolute path for
+# unattended runs so hook recovery records and pending notifications survive
+# temporary-directory cleanup. The executing user must own this directory.
 # CACHE_LOCATION=/var/cache/hoist
 
-# Path to docker binary (default: $(which docker))
+# Path to docker binary (default docker on PATH).
 # DOCKER_BINARY=/usr/bin/docker
 
-# Prune dangling images after each run (default: true)
+# Timeout in seconds for individual Docker commands and update hooks.
+# OPERATION_TIMEOUT=600
+
+# Prune dangling images on the selected Docker daemon (default true).
+# Set false to retain unused images during migration.
 # PRUNE_IMAGES=true
 
 # Append all log output to this file in addition to stdout (default: disabled)
@@ -31,7 +40,7 @@
 # "4 updated [web, api, db, cache] (1 failed: worker)" instead of just counts (default: true).
 # SUMMARY_LIST_NAMES=false
 
-# Maximum time in seconds for webhook HTTP requests (default: 30).
+# Maximum time in seconds per webhook request or notification hook (default 30).
 # CURL_TIMEOUT=30
 
 # Only run during this time window (24h format HH:MM-HH:MM). Midnight-spanning works: "22:00-04:00".
@@ -39,12 +48,12 @@
 # MAINTENANCE_WINDOW=02:00-06:00
 
 # Hostname shown in Discord embed footers ("Powered by Hoist • <hostname>"). Useful when
-# hoist runs on multiple hosts pointing at the same webhook. Leave empty to auto-detect
-# via `hostname -s`, $HOSTNAME, or /etc/hostname.
+# hoist runs on multiple hosts pointing at the same webhook. Leave empty to use the OS hostname.
 # HOIST_HOSTNAME=docker-prod-01
 
-# Global fallback webhooks — used for any container that has update/notify enabled
-# but no per-container webhook label set. Per-container labels always take precedence.
+# Global fallback webhooks — used for services with the notify label enabled
+# but no per-container webhook label set. Rollups use global URLs.
+# Set matching tokens with endpoint labels for protected ntfy and Matrix routes.
 # GLOBAL_DISCORD_WEBHOOK=https://discord.com/api/webhooks/...
 # GLOBAL_SLACK_WEBHOOK=https://hooks.slack.com/services/...
 # GLOBAL_GENERIC_WEBHOOK=https://example.com/webhook
@@ -62,7 +71,7 @@
 
 # Healthchecks.io heartbeat URL. Hoist pings <URL>/start at run start, the bare
 # URL on success, and <URL>/fail if any container's update failed. Best-effort.
-# HEALTHCHECKS_PING_URL=https://hc-ping.com/<uuid>
+# HEALTHCHECKS_PING_URL=https://hc-ping.com/REPLACE_ME
 
 # Webhook rollup mode — when true, suppress per-container webhooks for the listed
 # channels and instead send a single summary webhook at the end of the run, using
@@ -75,35 +84,35 @@
 #   com.sumguy.hoist.pause_until=YYYY-MM-DD or full ISO datetime — skip until reached
 #   com.sumguy.hoist.constraint=^1.2 / ~1.2.3 / >=1 / <2 / =1.2.3 — semver pin against
 #       new image's org.opencontainers.image.version label (notify still fires)
-#   com.sumguy.hoist.group=<name>      — any group member's pull failure aborts the rest
+#   com.sumguy.hoist.group=<name>      — preflight selected members before updates
 #
 # Container filters (CLI-only, no config equivalent):
 #   --only foo,bar      include only these container names
 #   --exclude foo,bar   skip these container names (wins over --only)
 
-# Default timeout (seconds) for waiting on a container to become healthy after update,
+# Service deadline (seconds) for all replicas to become healthy after update,
 # when its label .healthcheck.wait=true is set. Per-container .healthcheck.timeout overrides.
 # HEALTHCHECK_TIMEOUT=120
 
 # Poll interval (seconds) while waiting for a container to report healthy/running.
 # HEALTHCHECK_INTERVAL=2
 
-# When true, rollback applies to every updated container automatically — equivalent to
-# setting com.sumguy.hoist.rollback=true on every label. Old image must still be on disk
-# (PRUNE_IMAGES=true after a successful run will remove the rollback target).
+# Default for services without a com.sumguy.hoist.rollback label.
+# Recovery requires the old image on the daemon. Image rollback cannot undo
+# migrations, volume changes or other hook effects.
 # ROLLBACK_DEFAULT=false
 
 # Self-update behavior on every run: "notify", "update", or "off" (default: notify)
 #   notify — print to console + send to configured webhooks if a newer version exists
 #   update — automatically apply updates (no prompt); still fires configured webhooks before applying
 #   off    — never check for updates during normal runs
-# WARNING: avoid "update" when running via cron — the script silently replaces itself on disk and
+# WARNING: avoid "update" when running via cron — the executable replaces itself on disk and
 #          any breaking change in the new version will affect every subsequent unattended run.
 #          Use "notify" (default) to receive alerts and apply updates manually instead.
 # UPDATE_CHECK="notify"
 
 # How long (seconds) to cache the self-update check so unattended runs don't hit
 # the GitHub API on every invocation (default: 21600 = 6h). The result is stored
-# in CACHE_LOCATION/hoist-self-update-check.cache. Pass --force-update-check to
+# in CACHE_LOCATION/release-v2.json. Pass --force-update-check to
 # query immediately regardless of the cache. Interactive --update always checks live.
 # UPDATE_CHECK_CACHE_TTL=21600

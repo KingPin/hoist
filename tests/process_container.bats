@@ -49,7 +49,8 @@ _write_image() {
 
 # Read the tokens process_container wrote for a container.
 _tokens_for() {
-    cat "${CACHE_LOCATION}/hoist-${1}.run-result" 2>/dev/null
+    local key; _container_cache_key key "$1"
+    cat "${CACHE_LOCATION}/hoist-${key}.run-result" 2>/dev/null
 }
 
 @test "process_container: a container with no hoist labels is skipped" {
@@ -116,4 +117,18 @@ _tokens_for() {
     run process_container "pfc"
     [ "$status" -ne 0 ]
     [[ "$(_tokens_for pfc)" == *"update_failed"* ]]
+}
+
+@test "failed update hook restarts old container and skips recreation" {
+    compose_pull_wrapper() { return 0; }
+    compose_up_wrapper() { touch "$FD_DIR/up"; }
+    printf '#!/bin/sh\nexit 42\n' > "$FD_DIR/hook"
+    chmod +x "$FD_DIR/hook"
+    sed -i '2i echo "$*" >> "$FD_DIR/calls"' "$DOCKER_BINARY"
+    _write_inspect app old "{\"com.docker.compose.version\":\"2\",\"com.docker.compose.service\":\"app\",\"com.docker.compose.project.working_dir\":\"/srv/app\",\"com.sumguy.hoist.update\":\"true\",\"com.sumguy.hoist.script.update\":\"$FD_DIR/hook\"}"
+    _write_image new 2 abc
+    run process_container app
+    [[ "$(_tokens_for app)" == *update_failed* ]]
+    grep -qx 'start app' "$FD_DIR/calls"
+    [ ! -e "$FD_DIR/up" ]
 }

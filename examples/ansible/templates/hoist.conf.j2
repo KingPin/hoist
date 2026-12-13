@@ -8,26 +8,26 @@ UPDATE_CHECK="off"
 
 # Notification dedupe state. /tmp (the upstream default) is ephemeral on tmpfs
 # systems, which causes duplicate notifications across reboots.
-CACHE_LOCATION="{{ hoist_cache_dir | default('/var/cache/hoist') }}"
+CACHE_LOCATION={{ hoist_cache_dir | default('/var/cache/hoist') | quote }}
 
 {% if hoist_log_file is defined %}
-LOG_FILE="{{ hoist_log_file }}"
+LOG_FILE={{ hoist_log_file | quote }}
 {% endif %}
 {% if hoist_parallel is defined %}
 PARALLEL={{ hoist_parallel }}
 {% endif %}
 {% if hoist_tag is defined %}
-TAG="{{ hoist_tag }}"
+TAG={{ hoist_tag | quote }}
 {% endif %}
 {% if hoist_maintenance_window is defined %}
-MAINTENANCE_WINDOW="{{ hoist_maintenance_window }}"
+MAINTENANCE_WINDOW={{ hoist_maintenance_window | quote }}
 {% endif %}
 {% if hoist_global_discord_webhook is defined %}
-GLOBAL_DISCORD_WEBHOOK="{{ hoist_global_discord_webhook }}"
+GLOBAL_DISCORD_WEBHOOK={{ hoist_global_discord_webhook | quote }}
 {% endif %}
 {% if hoist_global_slack_webhook is defined %}
-GLOBAL_SLACK_WEBHOOK="{{ hoist_global_slack_webhook }}"
+GLOBAL_SLACK_WEBHOOK={{ hoist_global_slack_webhook | quote }}
 {% endif %}
 {% if hoist_global_generic_webhook is defined %}
-GLOBAL_GENERIC_WEBHOOK="{{ hoist_global_generic_webhook }}"
+GLOBAL_GENERIC_WEBHOOK={{ hoist_global_generic_webhook | quote }}
 {% endif %}
