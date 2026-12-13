@@ -95,8 +95,8 @@ func destinations(cfg, labels map[string]string) []destination {
 }
 
 type pending struct {
-	Event                     Event
-	Destination, Key, Service string
+	Event                              Event
+	Destination, Key, Service, Channel string
 }
 type journal struct {
 	Last, Digest map[string]string
@@ -130,22 +130,14 @@ func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
 }
 
 func Cached(cfg map[string]string, e Event) string {
-	raw, err := os.ReadFile(filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json"))
-	var j journal
-	if err != nil || json.Unmarshal(raw, &j) != nil {
-		return ""
-	}
-	return j.Digest[hash(e.Key)]
+	digests, _ := Digests(cfg["CACHE_LOCATION"])
+	return DigestFor(digests, e.Key)
 }
 
 func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (int, error) {
 	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
-	j := journal{}
-	if raw, err := os.ReadFile(path); err == nil {
-		if json.Unmarshal(raw, &j) != nil {
-			return 0, errors.New("invalid delivery journal")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	j, err := readJournal(cfg["CACHE_LOCATION"])
+	if err != nil {
 		return 0, err
 	}
 	if j.Last == nil {
@@ -168,7 +160,7 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 				continue
 			}
 			j.Last[k] = fingerprint
-			j.Pending = append(j.Pending, pending{e, k, hash([]string{k, fingerprint}), hash(e.Key)})
+			j.Pending = append(j.Pending, pending{Event: e, Destination: k, Key: hash([]string{k, fingerprint}), Service: hash(e.Key), Channel: d.Channel})
 			changed = true
 		}
 	}
@@ -341,7 +333,7 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 			color = 3066993
 		}
 		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
-		if d.Rollup || e.Status == "self_update_available" {
+		if d.Rollup || e.Status == "self_update_available" || e.Status == "notification_test" {
 			embed["description"] = msg
 		} else {
 			fields := []obj{{"name": "Container", "value": clip(e.Container, 1024)}, {"name": "Image", "value": clip(e.Image, 1024)}, {"name": "Image ID", "value": fmt.Sprintf("%.11s → %.11s", id(e.OldID), id(e.NewID))}}
