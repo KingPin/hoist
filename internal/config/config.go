@@ -182,6 +182,9 @@ func (o Options) load(path string) error {
 var variable = regexp.MustCompile(`^\$(?:\{([a-zA-Z_][a-zA-Z_0-9]*)\}|([a-zA-Z_][a-zA-Z_0-9]*))`)
 
 func value(s string) (string, bool) {
+	if strings.IndexByte(s, 0) >= 0 {
+		return "", false
+	}
 	var b strings.Builder
 	var quote byte
 	for i := 0; i < len(s); i++ {
