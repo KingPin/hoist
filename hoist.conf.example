@@ -23,9 +23,29 @@
 # Timeout in seconds for individual Docker commands and update hooks.
 # OPERATION_TIMEOUT=600
 
-# Prune dangling images on the selected Docker daemon (default true).
-# Set false to retain unused images during migration.
-# PRUNE_IMAGES=true
+# RC2 defaults. Explicit true prunes dangling images across the whole daemon.
+# PRUNE_IMAGES=false
+# KEEP_PREVIOUS_IMAGES=2
+# IMAGE_RETENTION_DAYS=7
+
+# Minimum age uses the first time this service saw the image locally.
+# Durations accept 30s, 15m, 24h. Zero disables a delay.
+# BLOCK_UNHEALTHY=true
+# MIN_AGE=0s
+# COOLDOWN=0s
+# HEALTHCHECK_STABILIZE=0s
+
+# Failure and recovery alerts, delivery cooldown and channel overrides.
+# NOTIFY_FAILURES_ONLY=false
+# NOTIFY_RECOVERY=false
+# NOTIFY_COOLDOWN=0s
+# NOTIFY_POLICIES=discord:failures,slack:all,generic:off
+
+# File logging supports text or json and debug, info, warn or error.
+# LOG_FORMAT=text
+# LOG_LEVEL=info
+# Optional Prometheus node_exporter textfile. Parent directory must exist.
+# METRICS_FILE=/var/lib/node_exporter/textfile_collector/hoist.prom
 
 # Append all log output to this file in addition to stdout (default: disabled)
 # LOG_FILE=/var/log/hoist.log
