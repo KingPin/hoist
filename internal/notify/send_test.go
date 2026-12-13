@@ -184,3 +184,21 @@ func TestChannels(t *testing.T) {
 		t.Fatal(seen)
 	}
 }
+
+func TestDiscordQueuedIncidentOrder(t *testing.T) {
+	batch := []pending{
+		{queued: true, Event: Event{Container: "web", Status: "update_failure", Failure: "Unhealthy", Recovery: "rolled_back"}},
+		{queued: true, Event: Event{Container: "web", Status: "update_recovered"}},
+		{queued: true, Event: Event{Container: "web", Status: "update_failure", Failure: "Unhealthy", Recovery: "rollback_failed"}},
+	}
+	pages := discordPages(batch)
+	if len(pages) != 3 {
+		t.Fatal(pages)
+	}
+	for i, want := range []string{"rolled back", "Recovered", "rollback failed"} {
+		body, _ := discordSummary(pages[i])
+		if !strings.Contains(body, want) {
+			t.Fatal(body)
+		}
+	}
+}

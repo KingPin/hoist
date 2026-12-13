@@ -69,10 +69,14 @@ func discordPages(batch []pending) [][]pending {
 		// Reserve room for the fixed set of status headings and their counts.
 		left := 4096 - 320
 		n := 0
+		seen := map[string]bool{}
 		for _, p := range batch {
-			if p.queued != batch[0].queued {
+			// Grouping by outcome must preserve successive events for one service.
+			label := discordLabel(p.Event)
+			if p.queued != batch[0].queued || seen[label] {
 				break
 			}
+			seen[label] = true
 			line := discordLine(p.Event)
 			for _, r := range line {
 				left -= utf16.RuneLen(r)
@@ -88,17 +92,22 @@ func discordPages(batch []pending) [][]pending {
 	return pages
 }
 
-func discordLine(e Event) string {
-	label := e.Container
+func discordLabel(e Event) string {
 	if e.Project != "" && e.Service != "" {
-		label = e.Project + "/" + e.Service
+		return e.Project + "/" + e.Service
 	}
-	line := "\n• " + discordValue(label)
+	return e.Container
+}
+
+func discordLine(e Event) string {
+	line := "\n• " + discordValue(discordLabel(e))
 	if e.Failure != "" {
-		return line + " — " + discordValue(e.Failure)
-	}
-	if change := discordChange(e); change != "" {
+		line += " — " + discordValue(e.Failure)
+	} else if change := discordChange(e); change != "" {
 		line += " · " + change
+	}
+	if e.Recovery != "" {
+		line += " · " + discordValue(strings.ReplaceAll(e.Recovery, "_", " "))
 	}
 	return line
 }
