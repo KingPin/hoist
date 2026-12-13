@@ -110,3 +110,10 @@ func TestDiscordCancelWait(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLongGlobalDelay(t *testing.T) {
+	resp := &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader(`{"global":true}`))}
+	if wait, global := discordDelay(resp, 0); !global || wait != 120*time.Second {
+		t.Fatal(wait, global)
+	}
+}

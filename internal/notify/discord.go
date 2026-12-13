@@ -40,8 +40,8 @@ func discordDelay(resp *http.Response, attempt int) (time.Duration, bool) {
 		return time.Second << attempt, global
 	}
 	// Never wrap an excessive delay into an immediate retry.
-	if delay > 30 {
-		return time.Minute, global
+	if delay >= float64(time.Duration(1<<63-1))/float64(time.Second) {
+		return time.Duration(1<<63 - 1), global
 	}
 	return max(time.Millisecond, time.Duration(delay*float64(time.Second))), global
 }
