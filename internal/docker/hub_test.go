@@ -168,6 +168,8 @@ esac`)
 	calls = 0
 	for _, tc := range []struct{ cfg, reason string }{
 		{`{"auths":{"docker.io":{"auth":"broken"}}}`, "invalid registry credentials"},
+		{`{"auths":{"docker.io/demo":{"auth":"dTpo"}}}`, "unsupported registry credential key"},
+		{`{"auths":{"http://index.docker.io/v1/":{"auth":"dTpo"}}}`, "unsupported registry credential key"},
 		{`{"auths":{"docker.io":{"auth":"dTpo","identitytoken":"unused"}}}`, "unsupported registry credentials"},
 		{`{"auths":{"docker.io":{"auth":"dTpo"},"index.docker.io":{"auth":"dTpn"}}}`, "ambiguous registry credentials"},
 		{`{"currentContext":"remote"}`, "custom Docker configuration"},

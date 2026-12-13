@@ -24,6 +24,16 @@ func registryKey(key string, ghcr bool) bool {
 	return false
 }
 
+// A nonstandard key for the target host may have Docker-specific scope.
+func registryHost(key string, ghcr bool) bool {
+	key = strings.ToLower(key)
+	if _, rest, ok := strings.Cut(key, "://"); ok {
+		key = rest
+	}
+	host, _, _ := strings.Cut(key, "/")
+	return registryKey(host, ghcr)
+}
+
 // Reasons are shown in verbose output. Never expose config values or parse errors.
 func registryAuth(ghcr bool) (authorization, reason string) {
 	home, err := os.UserHomeDir()
@@ -61,12 +71,15 @@ func registryAuth(ghcr bool) (authorization, reason string) {
 		return "", "Docker credential store"
 	}
 	for key := range cfg.CredHelpers {
-		if registryKey(key, ghcr) {
+		if registryHost(key, ghcr) {
 			return "", "registry credential helper"
 		}
 	}
 	for key, raw := range cfg.Auths {
 		if !registryKey(key, ghcr) {
+			if registryHost(key, ghcr) {
+				return "", "unsupported registry credential key"
+			}
 			continue
 		}
 		if authorization != "" {
