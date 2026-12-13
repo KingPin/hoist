@@ -1,31 +1,28 @@
-# Scheduling hoist
+# Scheduling Hoist v2
 
-Hoist is meant to run periodically. The recommended way to set that up is the
-built-in subcommand:
+A scheduled invocation runs live. Follow the [v2 migration checks](v2-operations.md) before installing a schedule. Stop any existing v1 timer or cron entry first. Switching binaries changes what an existing schedule executes at the next tick.
+
+## Preview a Linux schedule
+
+Run the installed executable by its permanent path. The generated command uses that path. Previewing a temporary build with `go run` will show a temporary executable path.
 
 ```bash
-hoist --cron install
+hoist --config /etc/hoist/hoist.conf --tag production \
+  --cron print --scope system --backend systemd --user root --schedule hourly
 ```
 
-This auto-detects the available scheduler and walks you through the prompts.
-The rest of this document is a reference for what `--cron install` actually
-writes, plus a manual setup recipe for macOS (which `--cron` does not install
-automatically).
+Inspect the generated command, configuration path and container filters. Use `--only` and `--exclude` for complete services. If you change selectors or paths, print the schedule again and reinstall as needed. For an existing system service, confirm that the selected account can read the config, access Docker and write its own private cache. Scheduled processes have a different environment from interactive shells. Ensure every variable referenced in the config is available.
 
----
+| Command | Result |
+| --- | --- |
+| `hoist --cron` | Interactive menu to install, remove, print, check status or cancel |
+| `hoist --cron install` | Prompt for missing settings and write the schedule |
+| `hoist --cron install --dry-run` | Preview install without writing files |
+| `hoist --cron status` | Show managed files, exit 1 when none are found |
+| `hoist --cron remove --scope user` | Remove the managed user timer and service |
+| `hoist --cron remove --scope system --backend cron` | Remove the managed cron file |
 
-## `hoist --cron` cheat sheet
-
-| Command | What it does |
-|---|---|
-| `hoist --cron` | Interactive menu (install / remove / print / status / cancel) |
-| `hoist --cron install` | Detect scheduler, prompt, write files, enable |
-| `hoist --cron install --schedule hourly --user root --backend cron` | Fully non-interactive install |
-| `hoist --cron install --scope user --schedule hourly --docker-host unix:///run/user/1000/docker.sock` | Non-interactive user-scope install with an explicit rootless docker socket |
-| `hoist --cron remove` | Uninstall hoist-managed schedule (idempotent) |
-| `hoist --cron print` | Print files that *would* be written (no changes) |
-| `hoist --cron status` | Show what's currently installed; exit 1 if nothing |
-| `hoist --cron install --dry-run` | Show planned writes without touching disk |
+A bare `--cron remove` checks both scopes and both backends. Restrict removal with the appropriate scope and backend. Reinstalling replaces the selected managed files. Check for duplicate schedules after changing backend. Hoist refuses to overwrite unmanaged files or symlinks at its target paths. Managed files start with `# Managed by hoist --cron install`.
 
 ### Schedule presets
 
@@ -37,123 +34,48 @@ automatically).
 | `daily` | `0 3 * * *` | `*-*-* 03:00:00` |
 | `weekly` | `0 3 * * 0` | `Sun *-*-* 03:00:00` |
 
-You can also pass any raw cron expression (5 fields) or systemd `OnCalendar`
-value via `--schedule`.
+For a custom schedule, quote one five-field cron expression or one systemd calendar expression. Custom systemd expressions require `systemd-analyze calendar`. Prefer a preset when moving between backends.
 
-### Safety guarantees
+## System schedules on Linux
 
-- All managed files start with a `# Managed by hoist --cron install` marker.
-  Hoist refuses to overwrite a file at the same path without it.
-- Re-running `--cron install` silently replaces the previous managed file.
-- Writes are gated by `sudo` only when the target isn't writable as the current
-  user.
-- `--user` is validated via `getent passwd`; non-root users not in the `docker`
-  group get a warning (still installs — useful for rootless docker setups).
+Use one backend per fleet. For unattended installation specify the scope, backend, user and schedule. A non-root caller needs sudo for system writes. Hoist warns if a non-root system user lacks Docker group membership. Check actual Docker access as that user.
 
----
-
-## Linux: cron
-
-`hoist --cron install --backend cron` writes `/etc/cron.d/hoist`:
-
-```
-# Managed by hoist --cron install — do not edit; re-run `hoist --cron install` to change.
-SHELL=/bin/bash
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-0 * * * * root /usr/local/bin/hoist >> /var/log/hoist.log 2>&1
-```
-
-Logs go to `/var/log/hoist.log`. Tail it with:
+For a systemd timer, install after reviewing the preview above.
 
 ```bash
-sudo tail -f /var/log/hoist.log
-```
-
----
-
-## Linux: systemd timer
-
-`hoist --cron install --backend systemd` writes two units in
-`/etc/systemd/system/`, runs `daemon-reload`, then `enable --now hoist.timer`.
-
-`hoist.service`:
-
-```ini
-# Managed by hoist --cron install — do not edit; re-run `hoist --cron install` to change.
-[Unit]
-Description=Hoist — auto-update Docker containers via labels
-After=docker.service
-Wants=docker.service
-
-[Service]
-Type=oneshot
-User=root
-ExecStart=/usr/local/bin/hoist
-```
-
-`hoist.timer`:
-
-```ini
-# Managed by hoist --cron install — do not edit; re-run `hoist --cron install` to change.
-[Unit]
-Description=Run hoist on schedule
-
-[Timer]
-OnCalendar=hourly
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-Inspect with:
-
-```bash
+hoist --config /etc/hoist/hoist.conf --tag production \
+  --cron install --scope system --backend systemd --user root --schedule hourly
 systemctl list-timers hoist.timer
 systemctl status hoist.service
 journalctl -u hoist.service
 ```
 
----
+Hoist writes `hoist.service` and `hoist.timer` under `/etc/systemd/system`, reloads systemd and enables the timer with `--now`. The timer uses `Persistent=true`. A missed run can therefore start after downtime.
 
-## User scope and rootless docker
-
-`--scope user` writes `~/.config/systemd/user/hoist.{service,timer}` and enables
-them with `systemctl --user`. No sudo, no system units. Run
-`loginctl enable-linger $USER` if you want the timer to fire when you're not
-logged in.
-
-Rootless docker normally exposes its socket at
-`unix:///run/user/$(id -u)/docker.sock` and surfaces it to interactive shells
-via `DOCKER_HOST` in `~/.bashrc` / `~/.zshrc`. A systemd `--user` timer does
-not inherit that — so hoist handles it two ways:
-
-- **Auto-pin**: if `DOCKER_HOST` is set in the shell where you run
-  `hoist --cron install`, *and* it's not already in `systemctl --user
-  show-environment`, *and* no docker context is steering the connection,
-  hoist bakes `Environment=DOCKER_HOST=<value>` into the generated
-  `hoist.service`.
-- **Explicit `--docker-host <uri>`**: overrides auto-detect. Useful when
-  `DOCKER_HOST` isn't set in the calling shell (Ansible, CI, scripted
-  installs) or auto-detect would pick the wrong socket.
+For cron, preview the equivalent job with this command.
 
 ```bash
-hoist --cron install --scope user --schedule hourly \
-  --docker-host unix:///run/user/1000/docker.sock
+hoist --config /etc/hoist/hoist.conf --tag production \
+  --cron print --scope system --backend cron --user root --schedule hourly
 ```
 
-`--docker-host` is rejected with system scope — the system unit doesn't go
-through this path.
+Replace `print` with `install` to write `/etc/cron.d/hoist`. The cron entry runs under `/bin/sh`. A root job appends output to `/var/log/hoist.log`. For other accounts, configure a writable `LOG_FILE` or use cron's output handling.
 
----
+## User timers and rootless Docker
 
-## macOS: launchd
+User scope requires a working systemd user manager. Hoist writes under `$XDG_CONFIG_HOME/systemd/user` (normally `~/.config/systemd/user`) and uses `systemctl --user`. The timer runs as the installing account. To run while logged out, consider enabling lingering for that account.
 
-`hoist --cron` does not install on macOS — Apple plist conventions vary across
-OS versions and the resulting file is too easy to get subtly wrong from a
-generator. Drop a plist in place yourself:
+```bash
+hoist --config "$HOME/.config/hoist/hoist.conf" \
+  --cron print --scope user --schedule hourly \
+  --docker-host "unix:///run/user/$(id -u)/docker.sock"
+```
 
-`~/Library/LaunchAgents/com.sumguy.hoist.plist`:
+Use `--docker-host` to pin a socket explicitly in the user service. Otherwise, when the shell supplies `DOCKER_HOST` and the user manager lacks one, Hoist includes the shell value. Verify the Docker context and socket before replacing `print` with `install`. Check the result with `systemctl --user list-timers hoist.timer` and `journalctl --user -u hoist.service`.
+
+## macOS launchd
+
+Use a LaunchAgent for the signed-in user. Hoist does not generate macOS schedules. Replace `yourname` and check the executable, Docker, log and config paths. Save the following as `~/Library/LaunchAgents/com.sumguy.hoist.plist`. A v1 plist that invokes Bash must be changed to execute the v2 binary directly.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -166,8 +88,9 @@ generator. Drop a plist in place yourself:
 
     <key>ProgramArguments</key>
     <array>
-        <string>/opt/homebrew/bin/bash</string>
         <string>/usr/local/bin/hoist</string>
+        <string>--config</string>
+        <string>/etc/hoist/hoist.conf</string>
     </array>
 
     <key>StartCalendarInterval</key>
@@ -177,9 +100,9 @@ generator. Drop a plist in place yourself:
     </dict>
 
     <key>StandardOutPath</key>
-    <string>/tmp/hoist.log</string>
+    <string>/Users/yourname/Library/Logs/hoist.log</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/hoist.log</string>
+    <string>/Users/yourname/Library/Logs/hoist.log</string>
 
     <key>EnvironmentVariables</key>
     <dict>
@@ -190,26 +113,12 @@ generator. Drop a plist in place yourself:
 </plist>
 ```
 
-Adjust paths for your install (Apple Silicon: `/opt/homebrew/bin/bash`;
-Intel: `/usr/local/bin/bash`). Hoist requires bash 4+ — the system bash 3.2 will
-not work, so install one with `brew install bash` and point the plist at it.
-
-Load and enable:
+Check the plist before loading it.
 
 ```bash
-launchctl load -w ~/Library/LaunchAgents/com.sumguy.hoist.plist
+plutil -lint ~/Library/LaunchAgents/com.sumguy.hoist.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.sumguy.hoist.plist
+launchctl print "gui/$(id -u)/com.sumguy.hoist"
 ```
 
-Check it ran:
-
-```bash
-launchctl list | grep hoist
-tail -f /tmp/hoist.log
-```
-
-Remove:
-
-```bash
-launchctl unload -w ~/Library/LaunchAgents/com.sumguy.hoist.plist
-rm ~/Library/LaunchAgents/com.sumguy.hoist.plist
-```
+To stop scheduling, run `launchctl bootout "gui/$(id -u)/com.sumguy.hoist"` and move the plist outside `~/Library/LaunchAgents` before logging back in.
