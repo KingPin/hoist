@@ -16,7 +16,7 @@ import (
 func TestReport(t *testing.T) {
 	s := docker.Service{Project: "demo", Name: "app", Labels: map[string]string{"token": "secret"}, Replicas: []docker.Container{{Name: "first"}, {Name: "second"}}}
 	p := engine.PlanEntry{Service: s, Selected: []string{"first", "second"}, Status: "no_change"}
-	line := describe(engine.Result{PlanEntry: p}, false)
+	line := describe(engine.Result{PlanEntry: p}, false, nil)
 	b, _ := json.Marshal(line)
 	if strings.Contains(string(b), "secret") || line.Replicas != 2 || line.Status != "no_change" {
 		t.Fatal(string(b))
@@ -34,7 +34,7 @@ func TestReport(t *testing.T) {
 func TestPreviewReportsIncompleteSelection(t *testing.T) {
 	p := engine.PlanEntry{Selected: []string{"one"}, Status: "update_failed", Err: os.ErrInvalid}
 	u := output{cfg: config.Runtime{Mode: "list"}}
-	if err := u.report([]serviceView{describe(engine.Result{PlanEntry: p}, true)}, 0, p.Err); err == nil {
+	if err := u.report([]serviceView{describe(engine.Result{PlanEntry: p}, true, nil)}, 0, p.Err); err == nil {
 		t.Fatal("ambiguous service omitted from errors")
 	}
 }
@@ -58,5 +58,19 @@ func TestInteractiveProgress(t *testing.T) {
 	}
 	if elapsed(2462*time.Millisecond) != "2.46s" || elapsed(time.Millisecond) != "1ms" {
 		t.Fatal("duration precision")
+	}
+}
+
+func TestDescribeChannels(t *testing.T) {
+	p := engine.PlanEntry{Selected: []string{"one"}, Notify: true, Labels: map[string]string{"generic.webhook": "private"}}
+	cfg := config.Options{"GLOBAL_SLACK_WEBHOOK": "secret"}
+	v := describe(engine.Result{PlanEntry: p}, true, cfg)
+	b, _ := json.Marshal(v)
+	if strings.Join(v.Channels, ",") != "generic,slack" || strings.Contains(string(b), "private") || strings.Contains(string(b), "secret") {
+		t.Fatal(string(b))
+	}
+	p.Notify = false
+	if len(describe(engine.Result{PlanEntry: p}, true, cfg).Channels) != 0 {
+		t.Fatal("notifications disabled")
 	}
 }

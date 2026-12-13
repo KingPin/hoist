@@ -105,7 +105,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if r.Err != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
 		}
-		v := describe(r, cfg.Verbose)
+		v := describe(r, cfg.Verbose, o)
 		if cfg.Mode == "explain" && r.Status == engine.Eligible {
 			switch {
 			case r.Update && r.Notify:

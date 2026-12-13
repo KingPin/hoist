@@ -14,6 +14,7 @@ import (
 
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/engine"
+	"github.com/KingPin/hoist/internal/notify"
 )
 
 type serviceView struct {
@@ -35,11 +36,12 @@ type serviceView struct {
 	Containers []string       `json:"containers,omitempty"`
 	Files      []string       `json:"compose_files,omitempty"`
 	Policy     []string       `json:"policy,omitempty"`
+	Channels   []string       `json:"notification_channels,omitempty"`
 	Routes     []string       `json:"notification_labels,omitempty"`
 	Cached     string         `json:"last_notified_id,omitempty"`
 }
 
-func describe(r engine.Result, verbose bool) serviceView {
+func describe(r engine.Result, verbose bool, opts config.Options) serviceView {
 	s := r.Service
 	v := serviceView{Project: s.Project, Service: s.Name, Image: s.Image, Current: s.Current.ID, Version: s.Current.Version, Candidate: r.Candidate.ID, Replicas: len(s.Replicas), Health: r.Health(), Update: r.Update, Notify: r.Notify, Status: r.Status, Recovery: r.Recovery, Duration: r.Duration.Milliseconds()}
 	if v.Service == "" {
@@ -63,6 +65,9 @@ func describe(r engine.Result, verbose bool) serviceView {
 	}
 	if verbose {
 		v.Files = s.Files
+		if r.Notify {
+			v.Channels = notify.Channels(opts, r.Labels)
+		}
 		for _, rep := range s.Replicas {
 			v.Containers = append(v.Containers, fmt.Sprintf("%s %s %s %s", rep.Name, rep.ID, rep.Status, rep.Health))
 		}
@@ -239,7 +244,7 @@ func (u *output) table(rows []serviceView) {
 	w.Flush()
 	if u.cfg.Verbose {
 		for _, v := range rows {
-			fmt.Printf("%s/%s  image=%s  notified=%s  files=%s  routes=%s\n", clean(v.Project), clean(v.Service), versionOrID("", v.Current), versionOrID("", v.Cached), dash(strings.Join(v.Files, ", ")), dash(strings.Join(v.Routes, ", ")))
+			fmt.Printf("%s/%s  image=%s  notified=%s  files=%s  routes=%s\n", clean(v.Project), clean(v.Service), versionOrID("", v.Current), versionOrID("", v.Cached), dash(strings.Join(v.Files, ", ")), dash(strings.Join(v.Channels, ", ")))
 			for _, c := range v.Containers {
 				parts := strings.Fields(clean(c))
 				if len(parts) > 1 {

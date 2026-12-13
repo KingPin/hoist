@@ -198,7 +198,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		if r.Notify {
 			events = append(events, r.Event())
 		}
-		views = append(views, describe(r, cfg.Verbose))
+		views = append(views, describe(r, cfg.Verbose, opts))
 	}
 	n, deliveryErr := notify.DeliverCount(ctx, opts, events)
 	if deliveryErr != nil {
