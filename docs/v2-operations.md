@@ -2,9 +2,9 @@
 
 Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
-## RC4 command guide
+## RC5 command guide
 
-Use RC4 for Compose readiness, queue matching and parallel fleet operations. Run `hoist --version` first.
+Use RC5 for authenticated registry checks, compact previews and paginated Discord summaries. Run `hoist --version` first.
 
 | Command | Behavior |
 | --- | --- |
@@ -21,23 +21,29 @@ Use RC4 for Compose readiness, queue matching and parallel fleet operations. Run
 
 Human output falls back to the first 12 characters of the running image ID when version metadata is missing. JSON retains full IDs. Verbose lists report effective channels after global defaults, service overrides and disabled policies. They do not test delivery. Terminal progress is transient. Use `--verbose` for persistent timing lines and registry lookup methods.
 
-`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible anonymous Docker Hub and GHCR tags Hoist can request the matching platform directly over HTTPS. Other registries, custom configurations, credential files and failed direct lookups use Docker CLI manifest inspection. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
+`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible Docker Hub and GHCR tags, Hoist requests the matching platform directly over HTTPS. RC5 checks the target registry in the default `~/.docker/config.json`. An unrelated login does not disable anonymous lookups. Supported inline username and password or access token credentials go only to the matching fixed token endpoint. The resulting bearer token is used for manifest requests. Redirects are refused.
 
-### RC4 readiness and scheduling
+A credential store, matching credential helper, ambiguous credentials, explicit service auth file, custom context or Docker binary, registry mirrors and unsupported registries use Docker CLI manifest inspection. Failed direct checks also fall back to Docker. Use `hoist --check --verbose` to see the method and fallback reason. An HTTPS line followed by a Docker CLI line means Docker handled the final comparison. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
+
+### Readiness and scheduling
 
 `--doctor`, `--explain`, `--dry-run` and `--check` run local Compose preflight for selected services. A build definition with no image reference is skipped (`local_build`). An explicit image still requires normal validation. Image or hash drift blocks deployment. Compare the tracked reference with the resolved one, verify the original files, profiles, environment and Compose version, and reconcile changes before retrying. Hoist never rebuilds local services. A blocked or build-only member holds its update group.
 
 In JSON previews, `ready` means local checks passed. Live image selection, suppression and health checks can still prevent a change. A blocked preflight returns exit 1 in checks, previews and live runs. Doctor reports preflight warnings separately from installation errors. A failed attempted update remains `update_failed`. The `hoist_updates_blocked` gauge excludes failed deployments.
 
+Dry runs show readiness by default. Add `--verbose` for preflight details. Human-readable service errors appear once on stderr. JSON still reports per-service reasons and overall errors. Doctor groups services using the implicit disabled rollback policy into one warning. An explicit `ROLLBACK_DEFAULT=false` or a false rollback label leaves the disabled status visible without a policy warning. Missing health checks still generate warnings.
+
 Doctor reports possible duplicate runs when it finds multiple direct Hoist entries in `/etc/cron.d/hoist` or active Hoist systemd timers, including a combination of both. It does not verify cron daemon activity or search arbitrary scripts and personal crontabs.
 
 ### Fleet performance
+
+Within one project preflight batch, services sharing a working directory, ordered Compose files and environment files reuse resolved image and build metadata. Each service still checks its configuration hash, image and replica IDs. The cache ends with the batch. Pinned overrides also require a fresh underlying image check before stop or deploy.
 
 `PARALLEL` caps concurrent workers across pulls and deployment. Optional `PULL_PARALLEL` and `DEPLOY_PARALLEL` lower the corresponding limit. Zero inherits the total limit. After preflight, independent deployments can overlap downloads. Members of an update group wait for all its candidate decisions, and deployment within a project remains serialized. Identical image references share a pull only with the same platform and authentication file.
 
 Noninteractive runs report progress every 15 seconds unless quiet or JSON output is requested. Phase times show active wall time per phase. Concurrent operations in the same phase count once and different phases can overlap. See `phase_ms` in JSON and the [notification guide](notifications-v2.md) for delivery counts. Limit large previews with `--only` and include every replica of each selected service.
 
-### Read-only RC4 smoke test
+### Read-only RC5 smoke test
 
 Run in Bash or Zsh. Registry checks count toward registry limits. Review project names, paths, image references and error messages before sharing. This command does not send notifications, apply changes or migrate state.
 
@@ -57,7 +63,7 @@ labels:
   com.sumguy.hoist.healthcheck.stabilize: "30s"
 ```
 
-RC2 refuses already unhealthy services by default. Set `BLOCK_UNHEALTHY=false` only if automatic replacement is intended during an outage. The duration settings above override `MIN_AGE`, `COOLDOWN` and `HEALTHCHECK_STABILIZE`. Each defaults to zero. Use hours, minutes or seconds, up to 8760 hours. Minimum age starts when Hoist first observes an eligible candidate in a live run. It cannot infer the original registry publication time. Cooldown begins at the most recent successful deployment. Stabilization checks every replica and restarts the window if a replica restarts or changes. Without a Docker health check, Hoist can verify only that it remains running.
+Hoist refuses already unhealthy services by default. Set `BLOCK_UNHEALTHY=false` only if automatic replacement is intended during an outage. The duration settings above override `MIN_AGE`, `COOLDOWN` and `HEALTHCHECK_STABILIZE`. Each defaults to zero. Use hours, minutes or seconds, up to 8760 hours. Minimum age starts when Hoist first observes an eligible candidate in a live run. It cannot infer the original registry publication time. Cooldown begins at the most recent successful deployment. Stabilization checks every replica and restarts the window if a replica restarts or changes. Without a Docker health check, Hoist can verify only that it remains running.
 
 A held member blocks the rest of its update group. [Rolling deployment](rolling.md) remains unsupported. Hoist rejects rolling requests to avoid unexpected simultaneous downtime.
 
@@ -83,7 +89,7 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 For a published release, use the v2-aware installer from this checkout. Substitute an available release tag. The example tag does not imply a release has been published.
 
 ```bash
-HOIST_VERSION=v2.0.0-rc.4 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.0.0-rc.5 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```
@@ -114,7 +120,7 @@ conf="$HOME/.config/hoist-v2/hoist.conf"
 "$bin" --config "$conf" --dry-run
 ```
 
-The list shows running containers and the last acknowledged notification digest. Dry-run reports eligibility without pulling. It cannot prove image availability, deployment success or rollback. Check the result with your normal `--tag`, `--only` and `--exclude` selectors. Keep all replicas of a service together. Test a live run only on the isolated daemon. Inspect [scheduled command generation](scheduling.md) before switching schedules.
+The verbose list shows running containers and the last acknowledged notification digest. Dry-run reports eligibility without pulling. It cannot prove image availability, deployment success or rollback. Check the result with your normal `--tag`, `--only` and `--exclude` selectors. Keep all replicas of a service together. Test a live run only on the isolated daemon. Inspect [scheduled command generation](scheduling.md) before switching schedules.
 
 ## What changes during a live run
 
@@ -122,7 +128,7 @@ The list shows running containers and the last acknowledged notification digest.
 - Preflight checks selected members of a group before making changes. A pause, constraint hold or failed check can block siblings. A failure during deployment stops subsequent changes in that group. Earlier successful changes remain in place.
 - Hoist evaluates the pulled image, deploys by image ID with an override, preserves scale and checks replica IDs and running state. It avoids rebuilding, pulling again or recreating dependencies. Set `com.sumguy.hoist.healthcheck.wait=true` to wait for every replica's health check. Without a Docker health check, running state is the best available signal. The default service deadline is 120 seconds, polled every two seconds.
 - Rollback is opt-in through `com.sumguy.hoist.rollback=true` or `ROLLBACK_DEFAULT=true`. It requires the prior image and verifies recovery. Even a successful rollback leaves the failed update visible. Image rollback cannot undo database migrations, volume changes or external side effects.
-- In RC2, `PRUNE_IMAGES` defaults to false. Explicitly enabling it can remove dangling images across the daemon, including images unrelated to a filtered run. Check existing files when upgrading from RC1.
+- `PRUNE_IMAGES` defaults to false. Explicitly enabling it can remove dangling images across the daemon, including images unrelated to a filtered run. Check existing files when upgrading from RC1.
 
 ## Hooks and trust
 
@@ -144,15 +150,15 @@ Since RC3, the state directory defaults to `/var/lib/hoist` for root and `$XDG_S
 
 For an interrupted hook, deployment or rollback, pause the schedule and verify that no worker or daemon operation is still changing the service. Use the exact filename in the error. Compare the stored IDs against **all** replicas, including stopped containers. Check hook logs and application data before deciding whether a migration completed. Restore or finish the service manually when needed. Only after confirming consistency and that replay is safe, move the affected record to a private backup outside the cache and repeat the preview. Never clear the entire directory to bypass a blocked service.
 
-A `known_bad` record follows a detected unhealthy candidate and verified rollback. The same candidate remains suppressed and the run reports failure. A new candidate can proceed through preflight. In RC2 use `hoist --retry project/service` after correcting the underlying cause. See [service recovery](recovery-v2.md) for manual rollback and retry safeguards.
+A `known_bad` record follows a detected unhealthy candidate and verified rollback. The same candidate remains suppressed and the run reports failure. A new candidate can proceed through preflight. Use `hoist --retry project/service` after correcting the underlying cause. See [service recovery](recovery-v2.md) for manual rollback and retry safeguards.
 
 ## Delivery and release checks
 
 Enable `com.sumguy.hoist.notify=true` on services that should notify. Global routes cover Discord, Slack, generic JSON, Telegram, Gotify, ntfy, Teams and Matrix. For label-specified ntfy or Matrix endpoints supply the matching bearer token in labels when required. Hoist does not forward the global token to an endpoint supplied by a label. Webhooks reject redirects. Use the final URL.
 
-Rollups use the global destination for listed channels when configured. Discord and Telegram summaries limit long messages and show how many entries were omitted. Acknowledgement is per destination. A later run can retry a failed delivery even when the image is already deployed. A crash after acceptance but before local acknowledgement can cause a duplicate. A changed endpoint or credential may leave the original route unavailable. Inspect the journal and reconcile missing messages before retiring credentials. Never share journal contents publicly.
+Rollups use the global destination for listed channels when configured. Discord splits long summaries into separately acknowledged messages and separates queued events from current ones. Acknowledgement is per destination. A later run can retry a failed delivery even when the image is already deployed. A crash after acceptance but before local acknowledgement can cause a duplicate. A changed endpoint or credential may leave the original route unavailable. Inspect the journal and reconcile missing messages before retiring credentials. Never share journal contents publicly.
 
-When configured, Healthchecks.io receives a start ping and a success or failure ping for a live run inside the maintenance window. Outside that window, Hoist skips service updates and sends only a success ping. A delivery failure is logged as `notify_failed` separately from deployment status.
+When configured, Healthchecks.io receives a start ping and a success or failure ping for a live run inside the maintenance window. Outside that window, Hoist skips service updates and sends only a success ping. Delivery failures are reported separately from deployment status.
 
 Hoist release checks happen before the maintenance window check, so the window does not prevent an unattended executable replacement. `UPDATE_CHECK=notify` checks the latest GitHub release and announces newer versions through configured Discord, Slack and generic webhooks. `update` also allows unattended replacement. The default check cache lasts six hours. `--force-update-check` refreshes it and `--update` explicitly checks for an upgrade. Use a pinned installer tag to select a prerelease.
 
