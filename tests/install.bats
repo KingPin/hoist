@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 setup(){
+ unset HOIST_CONFIG HOIST_TEST_ASSET
  export INSTALL_DIR="$BATS_TEST_TMPDIR/bin" CONFIG_DIR="$BATS_TEST_TMPDIR/etc"
  export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.0.0-rc.1
  mkdir "$INSTALL_DIR" "$CONFIG_DIR"
@@ -14,7 +15,12 @@ echo "$asset" >>"$CONFIG_DIR/downloads"
 case "$asset" in
  *.sha256) sha256sum "${file%.sha256}" >"$file";;
  *.example) echo "# example" >"$file";;
- *) cat >"$file" <<'BIN'
+ *) if [[ -n $HOIST_TEST_ASSET ]];then
+      cp "$HOIST_TEST_ASSET" "$file"
+      printf 200
+      exit 0
+    fi
+    cat >"$file" <<'BIN'
 #!/usr/bin/env bash
 if [[ $1 == --check-config ]];then
  [[ ! -f $3 ]] || ! grep -q 'unsupported' "$3"
@@ -60,4 +66,48 @@ CURL
  run bash "$installer"
  [ "$status" -ne 0 ]
  grep -qx old "$INSTALL_DIR/hoist"
+}
+
+@test "explicit config must exist before replacing a working executable" {
+ echo old >"$INSTALL_DIR/hoist"
+ export HOIST_CONFIG="$CONFIG_DIR/missing.conf"
+ run bash "$installer"
+ [ "$status" -ne 0 ]
+ grep -qx old "$INSTALL_DIR/hoist"
+ [ ! -e "$INSTALL_DIR/hoist.previous" ]
+ [ ! -e "$CONFIG_DIR/hoist.conf" ]
+}
+
+@test "real Go candidate validates legacy config before a simulated schedule upgrade and rollback" {
+ [[ -n ${HOIST_BIN:-} ]] || skip "set HOIST_BIN to the built Go candidate"
+ export HOIST_TEST_ASSET="$HOIST_BIN" HOIST_CONFIG="$CONFIG_DIR/hoist.conf"
+ export HOME="$BATS_TEST_TMPDIR" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
+ export DOCKER_BINARY="$BATS_TEST_DIRNAME/fixtures/docker"
+ cp "$BATS_TEST_DIRNAME/../hoist.sh" "$INSTALL_DIR/hoist"
+ chmod +x "$INSTALL_DIR/hoist"
+ printf '#!/bin/sh\necho "$*" >> "$HOME/systemctl.calls"\n' >"$INSTALL_DIR/systemctl"
+ chmod +x "$INSTALL_DIR/systemctl"
+ units="$XDG_CONFIG_HOME/systemd/user"
+ mkdir -p "$units"
+ printf '# Managed by hoist --cron install\n[Service]\nExecStart=%s/hoist\n' "$INSTALL_DIR" >"$units/hoist.service"
+ cp "$units/hoist.service" "$HOME/old.service"
+ echo 'TAG=$(touch "$HOME/unexpected")' >"$HOIST_CONFIG"
+ run bash "$installer"
+ [ "$status" -ne 0 ]
+ [[ "$output" = *'unsupported assignment'* ]]
+ [ ! -e "$HOME/unexpected" ]
+ cmp "$INSTALL_DIR/hoist" "$BATS_TEST_DIRNAME/../hoist.sh"
+ cmp "$units/hoist.service" "$HOME/old.service"
+ printf 'UPDATE_CHECK=off\nCACHE_LOCATION=%s/cache\n' "$HOME" >"$HOIST_CONFIG"
+ bash "$installer"
+ "$INSTALL_DIR/hoist" --dry-run
+ "$INSTALL_DIR/hoist" --cron install --scope user --schedule hourly
+ grep -Fq "$HOIST_CONFIG" "$units/hoist.service"
+ grep -q 'enable --now hoist.timer' "$HOME/systemctl.calls"
+ "$INSTALL_DIR/hoist" --cron remove --scope user
+ cp "$HOME/old.service" "$units/hoist.service"
+ mv "$INSTALL_DIR/hoist.previous" "$INSTALL_DIR/hoist"
+ cmp "$INSTALL_DIR/hoist" "$BATS_TEST_DIRNAME/../hoist.sh"
+ "$INSTALL_DIR/hoist" --dry-run
+ ! grep -Ev '^(ps|inspect) ' "$HOME/calls"
 }

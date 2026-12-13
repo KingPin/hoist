@@ -141,6 +141,9 @@ done
 if [[ $asset != hoist.sh ]]; then
     chmod 0755 "$tmp/$asset"
     [[ $("$tmp/$asset" --version) == "hoist $HOIST_VERSION" ]] || err "unexpected binary version"
+    if [[ ${HOIST_CONFIG+x} && ! -f $HOIST_CONFIG ]]; then
+        err "HOIST_CONFIG must point to an existing regular file"
+    fi
     for config in "$CONFIG_DIR/hoist.conf" "$INSTALL_DIR/hoist.conf" "${HOIST_CONFIG:-}"; do
         if [[ -f $config ]]; then
             "$tmp/$asset" --check-config --config "$config" || err "migrate $config before upgrading"
