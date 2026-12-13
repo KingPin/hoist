@@ -39,13 +39,21 @@ func (c Client) Check(ctx context.Context, s Service, authfile string) (string, 
 	if !sha256Digest.MatchString(s.Current.ID) || s.Image == "" || strings.HasPrefix(s.Image, "-") || s.Invalid != "" {
 		return "", errors.New("invalid local image or service identity")
 	}
-	if authfile == "" && (c.Binary == "docker" || c.Binary == "") {
-		if id := c.checkAnonymous(ctx, s); id != "" {
+	var reason string
+	switch {
+	case authfile != "":
+		reason = "service auth file"
+	case c.Binary != "" && c.Binary != "docker":
+		reason = "custom Docker binary"
+	default:
+		var id string
+		id, reason = c.checkRegistry(ctx, s)
+		if id != "" {
 			return id, nil
 		}
 	}
 	if c.OnCheck != nil {
-		c.OnCheck(s, "Docker CLI")
+		c.OnCheck(s, "Docker CLI · "+reason)
 	}
 	args, cleanup, err := registryArgs(authfile)
 	if err != nil {

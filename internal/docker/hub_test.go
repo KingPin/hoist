@@ -91,22 +91,24 @@ esac`)
 			t.Fatal(ref, id, err, trace)
 		}
 	}
-	check("demo/app", newID, "Docker Hub HTTPS")
+	check("demo/app", newID, "Docker Hub HTTPS · anonymous")
 	if calls != 3 {
 		t.Fatalf("expected token, index and one child, got %d requests", calls)
 	}
 	for _, mode = range []string{"mismatch", "redirect"} {
-		check("docker.io/demo/app:latest", oldID, "Docker Hub HTTPS,Docker CLI")
+		check("docker.io/demo/app:latest", oldID, "Docker Hub HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
 	}
 	authHost, registry, scope, imageTag = "ghcr.io", "ghcr.io", "org/nested/app", "v1.2.3"
 	const ghcr = "ghcr.io/org/nested/app:v1.2.3"
 	mode, calls = "ok", 0
-	check(ghcr, newID, "GHCR HTTPS")
+	check(ghcr, newID, "GHCR HTTPS · anonymous")
 	if calls != 3 {
 		t.Fatalf("GHCR made %d requests", calls)
 	}
-	for _, mode = range []string{"denied", "redirect", "mismatch"} {
-		check(ghcr, oldID, "GHCR HTTPS,Docker CLI")
+	mode = "denied"
+	check(ghcr, oldID, "GHCR HTTPS · anonymous,Docker CLI · token request failed")
+	for _, mode = range []string{"redirect", "mismatch"} {
+		check(ghcr, oldID, "GHCR HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
 	}
 	calls = 0
 	for _, ref := range []string{
@@ -114,10 +116,10 @@ esac`)
 		"ghcr.io/org/app@" + digest, "ghcr.io/org/../app", "ghcr.io.evil/org/app",
 		"ghcr.io:5000/org/app", "ghcr.io/app", "ghcr.io/org/app?abc",
 	} {
-		check(ref, oldID, "Docker CLI")
+		check(ref, oldID, "Docker CLI · unsupported image reference")
 	}
 	t.Setenv("MIRRORS", "1")
-	check("demo/app", oldID, "Docker CLI")
+	check("demo/app", oldID, "Docker CLI · registry mirrors configured or unavailable")
 	t.Setenv("MIRRORS", "0")
 	if err := os.Mkdir(filepath.Join(dir, ".docker"), 0700); err != nil {
 		t.Fatal(err)
@@ -125,8 +127,8 @@ esac`)
 	if err := os.WriteFile(filepath.Join(dir, ".docker", "config.json"), []byte(`{"credsStore":"secretservice"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	check("demo/app", oldID, "Docker CLI")
-	check(ghcr, oldID, "Docker CLI")
+	check("demo/app", oldID, "Docker CLI · Docker configuration present")
+	check(ghcr, oldID, "Docker CLI · Docker configuration present")
 	if calls != 0 {
 		t.Fatalf("%d unexpected HTTPS requests", calls)
 	}
