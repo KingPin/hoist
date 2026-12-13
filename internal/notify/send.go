@@ -344,3 +344,17 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	}
 	return request(ctx, timeout, method, d.Endpoint, body, headers)
 }
+
+// Release uses the three global channels supported by v1 update checks.
+func Release(ctx context.Context, cfg map[string]string, current, version, link string) error {
+	e := Event{Status: "self_update_available", OldVersion: current, NewVersion: version, Image: link}
+	var errs []error
+	for _, ch := range []string{"discord", "slack", "generic"} {
+		if endpoint := cfg["GLOBAL_"+strings.ToUpper(ch)+"_WEBHOOK"]; endpoint != "" {
+			if err := send(ctx, cfg, destination{Channel: ch, Endpoint: endpoint}, []pending{{Event: e}}); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", ch, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

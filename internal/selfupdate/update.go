@@ -1,0 +1,206 @@
+// Package selfupdate installs versioned, checksummed Hoist release binaries.
+package selfupdate
+
+import (
+	"context"
+	"crypto/sha256"
+	"debug/buildinfo"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/KingPin/hoist/internal/notify"
+	"github.com/KingPin/hoist/internal/semver"
+)
+
+const repo = "KingPin/hoist"
+const maxBinary = 128 << 20
+
+type cache struct {
+	Checked           time.Time
+	Version, Notified string
+}
+
+func Check(ctx context.Context, cfg map[string]string, version string, explicit, force, refresh bool) error {
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	bin, err = filepath.EvalSymlinks(bin)
+	if err != nil {
+		return err
+	}
+	return check(ctx, cfg, version, explicit, force, refresh, bin)
+}
+
+func check(ctx context.Context, cfg map[string]string, version string, explicit, force, refresh bool, bin string) error {
+	if !explicit && cfg["UPDATE_CHECK"] == "off" {
+		return nil
+	}
+	dir := cfg["CACHE_LOCATION"]
+	path := filepath.Join(dir, "release-v2.json")
+	var c cache
+	if raw, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(raw, &c) != nil {
+			c = cache{}
+		}
+	}
+	age := time.Since(c.Checked)
+	if explicit || refresh || age < 0 || age >= 6*time.Hour || !semver.Valid(c.Version) {
+		timeout := 5 * time.Second
+		if explicit {
+			timeout = 15 * time.Second
+		}
+		raw, err := download(ctx, "https://api.github.com/repos/"+repo+"/releases/latest", timeout, 2<<20)
+		if err != nil {
+			return err
+		}
+		var release struct {
+			Tag string `json:"tag_name"`
+		}
+		if json.Unmarshal(raw, &release) != nil || !strings.HasPrefix(release.Tag, "v") || !semver.Valid(release.Tag) {
+			return errors.New("invalid release tag")
+		}
+		c.Version = strings.TrimPrefix(release.Tag, "v")
+		c.Checked = time.Now()
+	}
+	current := strings.TrimPrefix(version, "v")
+	newer := semver.Compare(c.Version, current) > 0
+	link := "https://github.com/" + repo + "/releases/tag/v" + c.Version
+	var alert error
+	if newer && !explicit && c.Notified != c.Version {
+		fmt.Printf("Hoist v%s available. Run hoist --update to upgrade.\n", c.Version)
+		alert = notify.Release(ctx, cfg, current, c.Version, link)
+		if alert == nil {
+			c.Notified = c.Version
+		}
+	}
+	if err := save(path, c); err != nil {
+		return err
+	}
+	if !newer && !(explicit && force && c.Version == current) {
+		if explicit {
+			fmt.Println("Already up to date")
+		}
+		return alert
+	}
+	if !explicit && cfg["UPDATE_CHECK"] != "update" {
+		return alert
+	}
+	if explicit && !force {
+		fmt.Printf("Install Hoist v%s? [y/N] ", c.Version)
+		var answer string
+		if _, err := fmt.Scanln(&answer); err != nil || !strings.EqualFold(answer, "y") {
+			return nil
+		}
+	}
+	if err := install(ctx, bin, c.Version); err != nil {
+		return errors.Join(alert, err)
+	}
+	fmt.Printf("Installed Hoist v%s\n", c.Version)
+	return alert
+}
+
+func save(path string, c cache) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".release-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(c)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func download(ctx context.Context, url string, timeout time.Duration, limit int64) ([]byte, error) {
+	client := http.Client{Timeout: timeout, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || len(via) >= 10 {
+			return errors.New("invalid redirect")
+		}
+		return nil
+	}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Hoist")
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New("release download failed")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("release download: HTTP %d", res.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || int64(len(b)) > limit {
+		return nil, errors.New("invalid release download")
+	}
+	return b, nil
+}
+
+func install(ctx context.Context, bin, version string) error {
+	asset := "hoist-" + runtime.GOOS + "-" + runtime.GOARCH
+	base := "https://github.com/" + repo + "/releases/download/v" + version + "/" + asset
+	sum, err := download(ctx, base+".sha256", 15*time.Second, 4096)
+	if err != nil {
+		return err
+	}
+	expected := strings.Fields(string(sum))
+	if len(expected) == 0 || len(expected[0]) != 64 {
+		return errors.New("invalid release checksum")
+	}
+	data, err := download(ctx, base, 2*time.Minute, maxBinary)
+	if err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(data)) != expected[0] {
+		return errors.New("release checksum mismatch")
+	}
+	info, err := os.Stat(bin)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(bin), ".hoist-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	build, err := buildinfo.ReadFile(f.Name())
+	if err != nil || build.Path != "github.com/"+repo+"/cmd/hoist" {
+		return errors.New("invalid release target")
+	}
+	settings := map[string]string{}
+	for _, s := range build.Settings {
+		settings[s.Key] = s.Value
+	}
+	if settings["GOOS"] != runtime.GOOS || settings["GOARCH"] != runtime.GOARCH {
+		return errors.New("wrong release target")
+	}
+	return os.Rename(f.Name(), bin)
+}
