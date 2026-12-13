@@ -3,9 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/KingPin/hoist/internal/notify"
+	"github.com/KingPin/hoist/internal/scheduler"
+	"github.com/KingPin/hoist/internal/selfupdate"
+	"github.com/KingPin/hoist/internal/state"
+	"io"
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -73,12 +79,113 @@ func run(ctx context.Context, args []string) int {
 }
 
 func execute(ctx context.Context, client docker.Client, opts config.Options) error {
-	if _, cron := opts["CRON"]; cron || opts["UPDATE"] != "" || opts["LIST"] == "" && opts["DRY_RUN"] == "" {
-		return fmt.Errorf("live operations disabled in preview")
+	if _, cron := opts["CRON"]; cron {
+		return scheduler.Run(ctx, opts)
 	}
-	services, err := client.Discover(ctx)
+	explicit := opts["UPDATE"] != ""
+	if opts["LIST"] != "" || opts["DRY_RUN"] != "" {
+		if explicit {
+			fmt.Println("[dry-run] would check for a verified release and replace the executable")
+			return nil
+		}
+		services, err := client.Discover(ctx)
+		if err != nil {
+			return err
+		}
+		return engine.Preview(engine.Plan(services, opts, time.Now()), opts)
+	}
+	release, held, err := state.Acquire(opts["CACHE_LOCATION"])
 	if err != nil {
 		return err
 	}
-	return engine.Preview(engine.Plan(services, opts, time.Now()), opts)
+	if held {
+		log.Print("Another hoist run holds the lock, exiting.")
+		return nil
+	}
+	defer release()
+	if path := opts["LOG_FILE"]; path != "" {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		defer log.SetOutput(os.Stdout)
+		log.SetOutput(io.MultiWriter(os.Stdout, f))
+	}
+	err = selfupdate.Check(ctx, opts, version, explicit, opts["FORCE"] != "", opts["FORCE_UPDATE_CHECK"] != "")
+	if explicit {
+		return err
+	}
+	if err != nil {
+		log.Printf("Hoist release check: %v", err)
+	}
+	if !engine.InWindow(opts["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
+		log.Print("Outside maintenance window, skipping.")
+		return notify.Ping(ctx, opts, "")
+	}
+	if err = notify.Ping(ctx, opts, "start"); err != nil {
+		log.Printf("Heartbeat: %v", err)
+	}
+	rows, runErr := engine.Run(ctx, client, opts)
+	var events []notify.Event
+	for _, r := range rows {
+		if r.Notify {
+			events = append(events, r.Event())
+		}
+	}
+	n, deliveryErr := notify.DeliverCount(ctx, opts, events)
+	if deliveryErr != nil {
+		log.Printf("notify_failed: %v", deliveryErr)
+	}
+	summary(rows, n, opts)
+	if runErr == nil && config.True(opts["PRUNE_IMAGES"]) {
+		runErr = client.Prune(ctx)
+	}
+	suffix := ""
+	if runErr != nil {
+		suffix = "fail"
+		log.Printf("Run failed: %v", runErr)
+	}
+	if err = notify.Ping(ctx, opts, suffix); err != nil {
+		log.Printf("Heartbeat: %v", err)
+	}
+	return runErr
+}
+
+func summary(rows []engine.Result, notified int, o config.Options) {
+	counts := map[string]int{}
+	var updated, failed []string
+	for _, r := range rows {
+		name := r.Selected[0]
+		if r.Status != "skipped" || config.True(o["VERBOSE"]) {
+			log.Printf("%s: %s", name, r.Status)
+		}
+		counts[r.Status]++
+		counts[r.Recovery]++
+		if r.Status == "updated" {
+			updated = append(updated, name)
+		}
+		if r.Err != nil {
+			failed = append(failed, name)
+		}
+	}
+	text := fmt.Sprintf("%d updated", len(updated))
+	names := config.True(o["SUMMARY_LIST_NAMES"])
+	if names && len(updated) > 0 {
+		text += " [" + strings.Join(updated, ", ") + "]"
+	}
+	if len(failed) > 0 {
+		text += fmt.Sprintf(" (%d failed", len(failed))
+		if names {
+			text += ": " + strings.Join(failed, ", ")
+		}
+		text += ")"
+	}
+	text += fmt.Sprintf(", %d notified, %d no-change, %d skipped", notified, counts["no_change"], counts["skipped"])
+	for _, key := range strings.Fields("unhealthy rolled_back rollback_failed paused known_bad constraint_blocked group_aborted not_compose_managed") {
+		if n := counts[key]; n > 0 {
+			text += fmt.Sprintf(", %d %s", n, strings.ReplaceAll(key, "_", "-"))
+		}
+	}
+	log.Printf("Run complete: %s", text)
 }

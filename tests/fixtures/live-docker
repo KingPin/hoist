@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -eu
+echo "$*" >> "$HOME/calls"
+case "$*" in
+    ps*) echo web ;;
+    "inspect web")
+        image=old
+        [[ ! -f "$HOME/up" ]] || image=new
+        jq -nc --arg dir "$HOME" --arg img "$image" --arg decision "${DECISION:-true}" --arg pin "${PIN:-}" --arg paused "${PAUSED:-}" \
+        '[{Id:"web",Name:"/web",Image:$img,State:{Status:"running"},Config:{Image:"test:latest",Labels:{
+         "com.docker.compose.version":"2","com.docker.compose.service":"web","com.docker.compose.project":"demo",
+         "com.docker.compose.project.working_dir":$dir,"com.docker.compose.project.config_files":($dir+"/compose.yaml"),
+         "com.docker.compose.config-hash":"abc","com.sumguy.hoist.update":$decision,
+         "com.sumguy.hoist.constraint":$pin,"com.sumguy.hoist.pause_until":$paused}}}]' ;;
+    "compose "*"config --format json") echo '{"services":{"web":{"image":"test:latest"}}}' ;;
+    "compose "*"config --hash web") echo "web abc" ;;
+    "compose "*"ps --all -q web") echo web ;;
+    "image inspect old") echo '[{"Id":"old"}]' ;;
+    "image inspect test:latest"|"image inspect new") echo '[{"Id":"new","Config":{"Labels":{"org.opencontainers.image.version":"1.2.3"}}}]' ;;
+    "compose "*" pull "*| "compose pull "*|"pull test:latest") [[ -z "${FAIL_PULL:-}" ]] ;;
+    "compose "*"up "*)
+        [[ "$*" == *"--no-deps"* ]]
+        if [[ "$*" == *"-f - "* ]]; then
+            jq -e '.services.web.image=="new"' > /dev/null
+        fi
+        touch "$HOME/up" ;;
+    *) exit 42 ;;
+esac

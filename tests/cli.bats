@@ -38,3 +38,34 @@ setup() {
     FAIL_PS=1 run "$bin" --dry-run
     [ "$status" = 1 ]
 }
+
+live_fixture() {
+    export DOCKER_BINARY="$BATS_TEST_DIRNAME/fixtures/live-docker"
+    touch "$HOME/compose.yaml"
+    printf 'UPDATE_CHECK=off\nHEALTHCHECKS_PING_URL=\nPRUNE_IMAGES=false\n' >> "$HOIST_CONFIG"
+}
+
+@test "live updates once and detects unchanged service next run" {
+    live_fixture
+    run "$bin"
+    [ "$status" = 0 ]
+    [[ "$output" = *"1 updated"* ]]
+    [ -e "$HOME/up" ]
+    run "$bin"
+    [ "$status" = 0 ]
+    [[ "$output" = *"1 no-change"* ]]
+    [ "$(grep -c 'up -d' "$HOME/calls")" = 1 ]
+}
+
+@test "live policy holds and pull failures never recreate services" {
+    live_fixture
+    PIN='>2' run "$bin"
+    [ "$status" = 0 ]
+    [[ "$output" = *"1 constraint-blocked"* ]]
+    PAUSED=2099-01-01 run "$bin"
+    [ "$status" = 0 ]
+    [[ "$output" = *"1 paused"* ]]
+    FAIL_PULL=1 run "$bin"
+    [ "$status" = 1 ]
+    [ ! -e "$HOME/up" ]
+}
