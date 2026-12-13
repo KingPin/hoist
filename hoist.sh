@@ -440,7 +440,7 @@ compose_pull_wrapper() {
 
 compose_up_wrapper() {
     [[ "$1" == /* ]] || { log "Error: compose workdir is not an absolute path: $1"; return 1; }
-    _with_project_lock "$1" _compose_exec "$1" "$2" up -d --always-recreate-deps
+    _with_project_lock "$1" _compose_exec "$1" "$2" up -d --no-deps
 }
 
 # Take an exclusive run lock so two hoist runs never process the same fleet
@@ -709,7 +709,7 @@ _rollback_retag_up() {
     # '--pull never' is the supported flag ('--no-pull' does not exist and made
     # this path silently fall back to pulling). stderr is captured into the log.
     local up_err
-    if ! up_err=$( cd "$workdir" && "${DOCKER_BINARY}" compose up -d --pull never "$service" 2>&1 ); then
+    if ! up_err=$( cd "$workdir" && "${DOCKER_BINARY}" compose up -d --no-deps --pull never "$service" 2>&1 ); then
         log "$container: rollback failed — compose up did not succeed: ${up_err}"
         # Undo the re-tag so the tag still reflects what is actually running.
         if [[ -n $prev_target ]]; then
@@ -2442,7 +2442,12 @@ _apply_update() {
     fi
     if [[ -n "${hoist_script_update[*]}" ]]; then
         log "$container_name: Stopping container..."
-        "${DOCKER_BINARY}" stop "$container_name"
+        if ! "${DOCKER_BINARY}" stop "$container_name"; then
+            log "$container_name: stop failed"
+            _tokens+=("update_failed")
+            status="Stop failed"; status_generic=update_failure; color=15158332
+            return 1
+        fi
         log "$container_name: Executing update script..."
         export HOIST_CONTAINER="$container_name"
         export HOIST_IMAGE="$image_name"
@@ -2454,7 +2459,13 @@ _apply_update() {
         export HOIST_NEW_REVISION="$new_oci_revision"
         export HOIST_COMPOSE_SERVICE="$docker_compose_service"
         export HOIST_COMPOSE_WORKDIR="$docker_compose_workdir"
-        "${hoist_script_update[@]}"
+        "${hoist_script_update[@]}" || {
+            log "$container_name: update hook exited $?"
+            _tokens+=("update_failed")
+            status="Update hook failed"; status_generic=update_failure; color=15158332
+            "${DOCKER_BINARY}" start "$container_name" || _tokens+=("rollback_failed")
+            return 1
+        }
     fi
     log "$container_name: Updating container..."
     local _rollback_enabled=false
