@@ -17,6 +17,7 @@ import (
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
 	"github.com/KingPin/hoist/internal/engine"
+	"github.com/KingPin/hoist/internal/notify"
 	"github.com/KingPin/hoist/internal/state"
 )
 
@@ -41,6 +42,16 @@ const (
 	readWriteSearch = 4 | writeSearch
 )
 
+// Check the nearest existing parent without creating a directory during --doctor.
+func canCreateState(dir string) bool {
+	for parent := filepath.Dir(dir); ; parent = filepath.Dir(parent) {
+		info, err := os.Stat(parent)
+		if !os.IsNotExist(err) || parent == filepath.Dir(parent) {
+			return err == nil && info.IsDir() && syscall.Access(parent, writeSearch) == nil
+		}
+	}
+}
+
 func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Finding, error) {
 	var findings []Finding
 	var result error
@@ -62,18 +73,32 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		add("configuration", "ok", "using defaults and overrides")
 	}
 
+	if config.True(o["PRUNE_IMAGES"]) {
+		add("pruning", "warning", "PRUNE_IMAGES enables daemon-wide pruning")
+	}
+	if o["KEEP_PREVIOUS_IMAGES"] == "0" {
+		add("retention", "warning", "no previous images protected for rollback")
+	}
 	dir := o["CACHE_LOCATION"]
+	if dst := o["MIGRATE_TO"]; dst != "" {
+		if canCreateState(dst) {
+			add("migration", "warning", "temporary state will migrate to "+dst+" on the next write")
+		} else {
+			add("migration", "error", "cannot create "+dst)
+		}
+	} else {
+		for _, root := range []string{"/tmp", "/var/tmp", "/private/tmp", os.TempDir()} {
+			if strings.HasPrefix(filepath.Clean(dir)+"/", filepath.Clean(root)+"/") {
+				add("storage", "warning", "temporary directory in use, set a persistent CACHE_LOCATION to preserve recovery records")
+				break
+			}
+		}
+	}
+	cacheReady := false
 	info, err := os.Lstat(dir)
 	switch {
 	case os.IsNotExist(err):
-		parent := filepath.Dir(dir)
-		for parent != "/" {
-			if _, e := os.Stat(parent); !os.IsNotExist(e) {
-				break
-			}
-			parent = filepath.Dir(parent)
-		}
-		if syscall.Access(parent, writeSearch) != nil {
+		if !canCreateState(dir) {
 			add("cache", "error", "cannot create "+dir)
 		} else {
 			add("cache", "warning", dir+" will be created on first live run")
@@ -81,7 +106,13 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 	case err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || syscall.Access(dir, readWriteSearch) != nil:
 		add("cache", "error", dir+" must be accessible, owned by the current user and mode 0700")
 	default:
+		cacheReady = true
 		add("cache", "ok", dir)
+		if pending, err := notify.Pending(dir); err != nil {
+			add("notifications", "error", err.Error())
+		} else if len(pending) > 0 {
+			add("notifications", "warning", count(len(pending), "pending notification")+" (see --pending)")
+		}
 		pending, err := state.Pending(dir)
 		switch {
 		case err != nil:
@@ -147,6 +178,12 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 				row.Preflight = "failed"
 			} else {
 				row.Preflight = "passed"
+			}
+		}
+		if cacheReady {
+			if _, err := state.ReadHistory(dir, p.Key); err != nil {
+				status = "error"
+				notes = append(notes, "unreadable deployment history")
 			}
 		}
 		missing := 0

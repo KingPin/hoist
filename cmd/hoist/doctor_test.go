@@ -12,6 +12,7 @@ import (
 
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/internal/state"
 )
 
 func TestReadOnlyDoctor(t *testing.T) {
@@ -82,7 +83,14 @@ esac`,
 	if err := os.WriteFile(filepath.Join(cache, "service-x.json"), []byte(`{"Phase":"hook","Candidate":"new"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	history := filepath.Join(cache, "history-"+state.Key("one", dir, "app")+".json")
+	if err := os.WriteFile(history, []byte("malformed"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	findings, err = doctor(context.Background(), client, opts)
+	if !strings.Contains(fmt.Sprint(findings), "unreadable deployment history") {
+		t.Error(findings)
+	}
 	if err == nil || !strings.Contains(fmt.Sprint(findings), "service-x.json") {
 		t.Error("missing interrupted deployment", findings)
 	}
@@ -140,5 +148,40 @@ func TestDoctorSummary(t *testing.T) {
 	w.Close()
 	if printDoctor(w, findings, false) == nil {
 		t.Fatal("output failure ignored")
+	}
+}
+
+func TestDoctorRecoveryReadiness(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "delivery-v2.json"), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Options{"PRUNE_IMAGES": "true", "KEEP_PREVIOUS_IMAGES": "0", "CACHE_LOCATION": dir}
+	inspect := func() string {
+		findings, _ := doctor(context.Background(), docker.Client{Binary: "missing"}, cfg)
+		return fmt.Sprint(findings)
+	}
+	text := inspect()
+	for _, want := range []string{"temporary directory", "invalid delivery journal", "daemon-wide", "no previous images"} {
+		if !strings.Contains(text, want) {
+			t.Error(want, text)
+		}
+	}
+	dst := filepath.Join(dir, "new", "state")
+	cfg["MIGRATE_TO"] = dst
+	if text := inspect(); !strings.Contains(text, "will migrate to "+dst) {
+		t.Fatal(text)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	cfg["MIGRATE_TO"] = filepath.Join(dir, "delivery-v2.json", "state")
+	if text := inspect(); !strings.Contains(text, "migration error cannot create") {
+		t.Fatal(text)
 	}
 }
