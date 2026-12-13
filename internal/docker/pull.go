@@ -32,6 +32,9 @@ func authConfig(dir, path string) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("registry authfile must be absolute")
 	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return errors.New("registry authfile must be a readable regular file of at most 1 MiB")
+	}
 	var cred struct{ Username, Password, Registry string }
 	data, err := os.ReadFile(path)
 	if err != nil {
