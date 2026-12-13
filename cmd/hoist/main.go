@@ -18,7 +18,6 @@ import (
 	"github.com/KingPin/hoist/internal/notify"
 	"github.com/KingPin/hoist/internal/scheduler"
 	"github.com/KingPin/hoist/internal/selfupdate"
-	"github.com/KingPin/hoist/internal/state"
 )
 
 var version = "2.0.0-rc.2"
@@ -131,7 +130,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 	default:
 		return errors.New("unsupported operation")
 	}
-	release, held, err := state.Acquire(cfg.Cache)
+	release, held, err := opts.AcquireState()
 	if err != nil {
 		return err
 	}
@@ -146,6 +145,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		return nil
 	}
 	defer release()
+	cfg.Cache = opts["CACHE_LOCATION"]
 	if cfg.LogFile != "" {
 		f, err := os.OpenFile(cfg.LogFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
 		if err != nil {
