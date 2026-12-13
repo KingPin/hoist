@@ -1,0 +1,133 @@
+//go:build integration
+
+// These tests mutate only an explicitly provided isolated Docker-in-Docker service.
+package integration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/KingPin/hoist/internal/docker"
+)
+
+func TestPinnedDeploy(t *testing.T) {
+	endpoint := os.Getenv("HOIST_TEST_DOCKER_HOST")
+	if endpoint == "" {
+		t.Skip("set HOIST_TEST_DOCKER_HOST to a dedicated DinD endpoint")
+	}
+	if !regexp.MustCompile(`^tcp://(docker|127[.]0[.]0[.]1|localhost):[0-9]+$`).MatchString(endpoint) {
+		t.Fatal("use a disposable Docker-in-Docker service")
+	}
+	t.Setenv("DOCKER_HOST", endpoint)
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("hoist%d", time.Now().UnixNano())
+	tag := name + ":mutable"
+	t.Setenv("HOIST_TEST_IMAGE", tag)
+	client := docker.Client{}
+	run := func(args ...string) string {
+		out, err := docker.Run(ctx, dir, nil, append([]string{"docker"}, args...)...)
+		if err != nil {
+			t.Fatalf("docker %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	cleanup := func(args ...string) {
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if _, err := docker.Run(ctx, dir, nil, append([]string{"docker"}, args...)...); err != nil {
+				t.Errorf("cleanup docker %v: %v", args, err)
+			}
+		})
+	}
+	run("pull", "alpine:3.21")
+	original := run("image", "inspect", "-f", "{{.Id}}", "alpine:3.21")
+	run("tag", original, tag)
+	base := run("create", original, "true")
+	cleanup("rm", base)
+	candidate := run("commit", "--change", "LABEL org.opencontainers.image.version=2.0.0", base, name+":candidate")
+	cleanup("image", "rm", name+":candidate")
+	cleanup("image", "rm", tag)
+	for _, project := range []string{name, name + "b"} {
+		args := []string{"compose", "-p", project, "-f", filepath.Join(dir, "compose.yaml"), "-f", filepath.Join(dir, "override.yaml")}
+		cleanup(append(args, "down", "--timeout", "1")...)
+		run(append(args, "up", "-d", "--scale", "app=2")...)
+	}
+	lookup := func(project, service string) docker.Service {
+		services, err := client.Discover(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range services {
+			if s.Project == project && s.Name == service {
+				return s
+			}
+		}
+		t.Fatalf("missing %s/%s", project, service)
+		return docker.Service{}
+	}
+	s := lookup(name, "app")
+	neighbor := lookup(name+"b", "app").Replicas[0].ID
+	db := lookup(name, "db").Replicas[0].ID
+	if len(s.Replicas) != 2 || len(s.Files) != 2 {
+		t.Fatal("did not preserve project identity")
+	}
+	run("tag", candidate, tag)
+	if err = client.Preflight(ctx, &s); err != nil {
+		t.Fatal(err)
+	}
+	run("tag", original, tag)
+	if err = client.Deploy(ctx, s, docker.Image{ID: candidate}); err != nil {
+		t.Fatal(err)
+	}
+	if err = client.WaitHealthy(ctx, s, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	updated := lookup(name, "app")
+	if updated.Image != tag || updated.Current.ID != candidate {
+		t.Fatal("lost tracked tag or deployed wrong image")
+	}
+	if err = client.Preflight(ctx, &updated); err != nil {
+		t.Fatalf("repeat preflight: %v", err)
+	}
+	run("exec", updated.Replicas[1].ID, "touch", "/tmp/fail")
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		err = client.WaitHealthy(ctx, updated, time.Second)
+		if err != nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if !errors.Is(err, docker.ErrUnhealthy) {
+		t.Fatalf("expected unhealthy second replica, got %v", err)
+	}
+	run("tag", candidate, tag)
+	if err = client.Deploy(ctx, updated, s.Current); err != nil {
+		t.Fatal(err)
+	}
+	if err = client.WaitHealthy(ctx, updated, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if lookup(name, "app").Current.ID != original || run("image", "inspect", "-f", "{{.Id}}", tag) != candidate {
+		t.Fatal("rollback changed the shared tag or failed to restore old image")
+	}
+	if lookup(name+"b", "app").Replicas[0].ID != neighbor || lookup(name, "db").Replicas[0].ID != db {
+		t.Fatal("unrelated service recreated")
+	}
+}

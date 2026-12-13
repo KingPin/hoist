@@ -1,0 +1,13 @@
+services:
+  db:
+    image: ${HOIST_TEST_IMAGE:?}
+    command: ["tail", "-f", "/dev/null"]
+  app:
+    image: ${HOIST_TEST_IMAGE:?}
+    command: ["tail", "-f", "/dev/null"]
+    depends_on: [db]
+    healthcheck:
+      test: ["CMD", "test", "!", "-e", "/tmp/fail"]
+      interval: 1s
+      timeout: 1s
+      retries: 1
