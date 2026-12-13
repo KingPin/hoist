@@ -77,3 +77,17 @@ func TestManual(t *testing.T) {
 		t.Fatal(a, err)
 	}
 }
+
+func TestProgressAndHistory(t *testing.T) {
+	f, o := fixture(t)
+	o["PARALLEL"] = "1"
+	events := []string{}
+	rows, err := Run(context.Background(), f, o, func(e Progress) { events = append(events, e.Stage) })
+	if err != nil || len(events) < 6 || events[0] != "discovered" || rows[0].Duration == 0 {
+		t.Fatal(events, err)
+	}
+	e := rows[0].Event()
+	if e.Replicas != 1 || e.Project != "a" || e.Health != "verified" {
+		t.Fatal(e)
+	}
+}

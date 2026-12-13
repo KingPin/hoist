@@ -33,6 +33,7 @@ type client interface {
 }
 
 type Result struct {
+	progress func(Progress)
 	PlanEntry
 	Recovery, VerifiedHealth string
 	Duration                 time.Duration
@@ -45,10 +46,26 @@ func (r Result) Event() notify.Event {
 	e := notify.Event{Key: r.Key, Labels: r.Labels, Container: r.Selected[0], Image: s.Image, Service: s.Name, WorkDir: s.WorkDir,
 		OldID: s.Current.ID, OldVersion: s.Current.Version, OldRevision: s.Current.Revision,
 		NewID: r.Candidate.ID, NewVersion: r.Candidate.Version, NewRevision: r.Candidate.Revision}
-	if !r.Notify || e.NewID == "" || e.NewID == e.OldID {
+	e.Project = s.Project
+	e.Replicas = len(s.Replicas)
+	e.Duration = r.Duration
+	e.Health = r.VerifiedHealth
+	if e.Health == "" {
+		e.Health = r.Health()
+	}
+	e.Recovery = r.Recovery
+	e.Source = r.Candidate.Source
+	e.RollbackAvailable = r.Status == "updated" && len(r.history.Retained) > 0 && r.history.Retained[0].ID == s.Current.ID
+	if !r.Notify {
 		return e
 	}
 	switch r.Status {
+	case "no_change":
+		if e.Health == "healthy" || e.Health == "running" {
+			e.Status = "no_change"
+		}
+	case "manual_rollback":
+		e.Status = "manual_rollback"
 	case "updated":
 		e.Status = "update_success"
 	case "constraint_blocked":
@@ -117,7 +134,7 @@ func validate(r *Result) error {
 	return nil
 }
 
-func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
+func Run(ctx context.Context, c client, o config.Options, observers ...func(Progress)) ([]Result, error) {
 	services, err := c.Discover(ctx)
 	if err != nil {
 		return nil, err
@@ -132,7 +149,17 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 	}
 	rows := make([]Result, len(plan))
 	projects := map[string]*sync.Mutex{}
+	if len(observers) > 0 {
+		n := 0
+		for _, p := range plan {
+			n += len(p.Selected)
+		}
+		observers[0](Progress{Stage: "discovered", Services: len(plan), Replicas: n})
+	}
 	for i, p := range plan {
+		if len(observers) > 0 {
+			rows[i].progress = observers[0]
+		}
 		rows[i].PlanEntry = p
 		projects[p.Service.Project] = new(sync.Mutex)
 	}
@@ -155,7 +182,9 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			r.loaded = true
 			err = validate(r)
 			if err == nil {
+				done := r.begin("preflight")
 				err = c.Preflight(ctx, &r.Service)
+				done()
 			}
 			if err != nil {
 				r.fail(err)
@@ -183,7 +212,9 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			key := [2]string{r.Service.PullKey(), auth}
 			v, ok := cache[key]
 			if !ok || key[0] == "" {
+				done := r.begin("pull")
 				v.image, v.err = c.Pull(ctx, r.Service, auth)
+				done()
 				cache[key] = v
 			}
 			if v.err != nil {

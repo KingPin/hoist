@@ -30,6 +30,8 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		timeout = time.Duration(n) * time.Second
 	}
 	wait := func(ctx context.Context, img docker.Image) error {
+		done := r.begin("health")
+		defer done()
 		ctx, cancel := context.WithTimeout(ctx, timeout+r.policy.stable)
 		defer cancel()
 		if r.policy.stable > 0 {
@@ -57,12 +59,17 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 			r.fail(err)
 			return
 		}
-		if err := c.Stop(ctx, s); err != nil {
+		done := r.begin("stop")
+		stopErr := c.Stop(ctx, s)
+		done()
+		if err := stopErr; err != nil {
 			abort(err, false)
 			return
 		}
 		hookCtx, cancel := context.WithTimeout(ctx, o.Seconds("OPERATION_TIMEOUT"))
+		done = r.begin("hook")
 		_, err := docker.Run(hookCtx, "", r.Event().Env(), hook...)
+		done()
 		var exit *exec.ExitError
 		interrupted := hookCtx.Err() != nil || (errors.As(err, &exit) && exit.ExitCode() == -1)
 		cancel()
@@ -82,7 +89,9 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		}
 		return
 	}
+	done := r.begin("deploy")
 	err := c.Deploy(ctx, s, r.Candidate)
+	done()
 	if errors.Is(err, docker.ErrDrift) {
 		abort(err, len(hook) > 0)
 		return
@@ -127,7 +136,9 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		return
 	}
 	if err = mark("rollback"); err == nil {
+		done = r.begin("rollback")
 		err = c.Deploy(ctx, s, s.Current)
+		done()
 		if err == nil {
 			err = wait(ctx, s.Current)
 		}
