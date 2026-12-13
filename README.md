@@ -8,7 +8,7 @@ Inspired by [pullio](https://github.com/hotio/pullio). Existing `org.hotio.pulli
 
 ## Go v2 release candidate
 
-RC3 adds parallel registry checks, compact terminal progress and [persistent state migration](docs/recovery-v2.md#upgrading-to-rc3). Leave the destination absent for automatic migration. See the guides for [CLI diagnostics and rollout policies](docs/v2-operations.md), [manual recovery and image retention](docs/recovery-v2.md), [notification controls](docs/notifications-v2.md) and [platform and release verification](docs/verification.md). Check the version of your installation before using these commands. RC1 lacks the RC2 flags.
+RC4 adds Compose readiness diagnostics, parallel deployment during unrelated pulls, GHCR checks and [Discord queue recovery](docs/notifications-v2.md). Upgrading from RC2 or earlier uses [persistent state migration](docs/recovery-v2.md#upgrading-to-rc3). Leave the destination absent for automatic migration. See the guides for [CLI diagnostics and rollout policies](docs/v2-operations.md), [manual recovery and image retention](docs/recovery-v2.md), [notification controls](docs/notifications-v2.md) and [platform and release verification](docs/verification.md). Check the version of your installation before using these commands. RC1 lacks the RC2 flags.
 
 **RC2 changes the defaults.** Hoist blocks updates on already unhealthy services and retains two prior images per service for up to seven days. Daemon-wide pruning defaults to off. An explicit `PRUNE_IMAGES=true` still enables it. [Compose replica limits](docs/rolling.md) apply.
 

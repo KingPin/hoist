@@ -40,6 +40,8 @@ hoist --pending --json
 hoist --retry-notify
 ```
 
+`hoist --pending --verbose` compares queued routes with current service labels, destinations and policies. It shows matched, matched (rollup), disabled or unavailable without sending anything or modifying the journal. A match confirms routing only.
+
 Inspection reports the container, channel, event type and new image ID without printing webhook URLs or tokens. A message queued by RC1 can show an unknown channel. Explicit retry resolves routes using current settings and service labels. It creates no new update events. Retrying a queued script runs the configured notification hook again, so make it idempotent.
 
 Hoist stores pending messages in `delivery-v2.json` under `CACHE_LOCATION`. Keep that directory private and persistent. A failed recipient does not cause successful recipients to receive duplicates on the next run. A crash between remote acceptance and local acknowledgement can still repeat a delivery. Failures block later messages on the same route during that attempt, so a recovery cannot overtake a failed alert.
