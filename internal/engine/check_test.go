@@ -46,7 +46,7 @@ func TestParallelRegistryChecks(t *testing.T) {
 		}
 	})
 	for i, want := range []Outcome{NoChange, Available, NoChange, Unknown, Paused} {
-		if rows[i].Status != want || rows[i].Service.Name != plan[i].Service.Name {
+		if rows[i].Checked != (want != Paused) || rows[i].Status != want || rows[i].Service.Name != plan[i].Service.Name {
 			t.Fatal(i, rows[i])
 		}
 	}

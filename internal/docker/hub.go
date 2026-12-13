@@ -15,25 +15,41 @@ import (
 	"time"
 )
 
-// Leave pins, unknown registries and ports to Docker.
+// Leave unknown registries and ports to Docker.
 var hubTag = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
 
 var ghcrTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_.-]*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
+
+var errRegistryLimited = errors.New("registry rate limit reached")
 
 // Docker CLI can resolve every child of a multi-platform index. Fetch only the
 // running platform on supported registries. Any miss falls back to Docker.
 func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string) {
 	// Registry and token origins are fixed. Never follow a server-supplied realm.
-	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "https://registry-1.docker.io"
-	ref, ghcr := strings.CutPrefix(s.Image, "ghcr.io/")
-	if ghcr {
-		if !ghcrTag.MatchString(ref) {
+	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "registry-1.docker.io"
+	ref, pin, pinned := strings.Cut(s.Image, "@")
+	if pinned && !sha256Digest.MatchString(pin) {
+		return "", "unsupported image digest"
+	}
+	host, path, qualified := strings.Cut(ref, "/")
+	switch {
+	case host == "ghcr.io" && qualified:
+		if !ghcrTag.MatchString(path) {
 			return "", "unsupported image reference"
 		}
-		label, tokenURL, registry = "GHCR HTTPS", "https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"
-	} else {
+		ref, label, tokenURL, registry = path, "GHCR HTTPS", "https://ghcr.io/token?service=ghcr.io", "ghcr.io"
+	case host == "docker.stirlingpdf.com" && qualified:
+		// This registry uses Docker Hub's token service, always anonymously.
+		if !strings.HasPrefix(path, "stirlingtools/") || !hubTag.MatchString(path) {
+			return "", "unsupported image reference"
+		}
+		ref, label, registry = path, "Stirling PDF HTTPS", "docker.stirlingpdf.com"
+	default:
+		if qualified && host != "docker.io" && (host == "localhost" || strings.ContainsAny(host, ".:")) {
+			return "", "unsupported registry"
+		}
 		ref = strings.TrimPrefix(ref, "docker.io/")
-		if !hubTag.MatchString(ref) || strings.HasPrefix(ref, "localhost/") || sha256Digest.MatchString(ref) {
+		if !hubTag.MatchString(ref) || sha256Digest.MatchString(ref) {
 			return "", "unsupported image reference"
 		}
 	}
@@ -42,7 +58,7 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 			return "", name + " configured"
 		}
 	}
-	basic, reason := registryAuth(ghcr)
+	basic, reason := registryAuth(registry)
 	if reason != "" {
 		return "", reason
 	}
@@ -58,7 +74,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 	}
 
 	repo, tag, ok := strings.Cut(ref, ":")
-	if !ok {
+	if pinned {
+		tag = pin
+	} else if !ok {
 		tag = "latest"
 	}
 	if !strings.Contains(repo, "/") {
@@ -69,6 +87,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		if basic != "" {
 			method = "authenticated"
 		}
+		if pinned {
+			method += " · digest pin"
+		}
 		c.OnCheck(s, label+" · "+method)
 	}
 	scope := url.QueryEscape("repository:" + repo + ":pull")
@@ -76,6 +97,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 	var auth struct {
 		Token       string
 		AccessToken string `json:"access_token"`
+	}
+	if errors.Is(err, errRegistryLimited) {
+		return "", errRegistryLimited.Error()
 	}
 	if err != nil || json.Unmarshal(body, &auth) != nil {
 		return "", "token request failed"
@@ -91,15 +115,18 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		if digest != "" {
 			key = digest
 		}
-		b, err := registryGet(ctx, registry+"/v2/"+repo+"/manifests/"+key, "Bearer "+auth.Token)
+		b, err := registryGet(ctx, "https://"+registry+"/v2/"+repo+"/manifests/"+key, "Bearer "+auth.Token)
 		if err != nil {
 			return manifest{}, err
 		}
-		if digest != "" && fmt.Sprintf("sha256:%x", sha256.Sum256(b)) != digest {
-			return manifest{}, errors.New("platform manifest digest mismatch")
+		if sha256Digest.MatchString(key) && fmt.Sprintf("sha256:%x", sha256.Sum256(b)) != key {
+			return manifest{}, errors.New("manifest digest mismatch")
 		}
 		return parseManifest(b)
 	})
+	if errors.Is(err, errRegistryLimited) {
+		return "", errRegistryLimited.Error()
+	}
 	if err != nil {
 		return "", "manifest or platform lookup failed"
 	}
@@ -123,6 +150,9 @@ func registryGet(ctx context.Context, endpoint, authorization string) ([]byte, e
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return nil, errRegistryLimited
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New("registry lookup unavailable")
 	}

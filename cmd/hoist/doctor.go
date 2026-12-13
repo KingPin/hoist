@@ -148,7 +148,7 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		add("discovery", "error", err.Error())
 		return findings, result
 	}
-	total, managed, implicitRollback := 0, 0, 0
+	total, selected, implicitRollback := 0, 0, 0
 	for _, s := range services {
 		total += len(s.Replicas)
 	}
@@ -160,12 +160,12 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		if !p.Update && !p.Notify {
 			continue
 		}
+		selected++
 		target := p.Target()
 		if p.Service.Name == "" {
 			add(target, "warning", "labelled container has no Compose service")
 			continue
 		}
-		managed++
 		row := doctorService{Replicas: len(p.Service.Replicas), Health: p.Health(), Rollback: "-", Preflight: "skipped"}
 		status := "ok"
 		var notes []string
@@ -246,7 +246,7 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 	if implicitRollback > 0 {
 		add("rollback", "warning", "automatic rollback defaults to disabled for "+count(implicitRollback, "service"))
 	}
-	add("discovery", "ok", fmt.Sprintf("%d running containers, %d selected services", total, managed))
+	add("discovery", "ok", count(total, "running container")+", "+count(len(services), "discovered service")+", "+count(selected, "selected service"))
 	return findings, result
 }
 

@@ -97,6 +97,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		return u.report([]serviceView{}, 0, err)
 	}
 	plan := engine.Plan(services, o, time.Now())
+	u.discovered = len(services)
 	stop := func() {}
 	if cfg.Mode != "list" {
 		stop = u.monitor()
@@ -123,8 +124,12 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 	if cfg.Mode == "check" {
 		if cfg.Verbose && !cfg.JSON {
 			u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", cfg.Parallel))
-			c.OnCheck = func(s docker.Service, method string) {
-				u.log(slog.LevelDebug, clean(s.Project+"/"+s.Name)+": "+method)
+		}
+		c.OnCheck = func(s docker.Service, method string) {
+			target := s.Project + "/" + s.Name
+			u.checkMethod(target, method)
+			if cfg.Verbose && !cfg.JSON {
+				u.log(slog.LevelDebug, clean(target)+": "+method)
 			}
 		}
 		checks = engine.Check(ctx, plan, cfg.Parallel, c.Check, u.progress)

@@ -143,3 +143,18 @@ func TestRollbackFailure(t *testing.T) {
 		t.Fatal("unverified recovery was ignored")
 	}
 }
+
+func TestDiscoveryBeforeFiltering(t *testing.T) {
+	f, o := fixture(t)
+	o["ONLY"] = "b"
+	f.failPull = true
+	var found Progress
+	rows, err := Run(context.Background(), f, o, func(p Progress) {
+		if p.Stage == "discovered" {
+			found = p
+		}
+	})
+	if err == nil || found.Services != 2 || found.Replicas != 2 || len(rows) != 1 || !rows[0].Checked {
+		t.Fatal(found, rows, err)
+	}
+}

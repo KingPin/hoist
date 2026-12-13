@@ -28,7 +28,7 @@ For a published release, set `tag` to the exact release and `asset` to your OS a
 
 ```sh
 set -e
-tag=v2.0.0-rc.5
+tag=v2.0.0-rc.6
 asset=hoist-linux-amd64
 gh release download "$tag" --repo KingPin/hoist --pattern "$asset" --pattern hoist.spdx.json
 for file in "$asset" hoist.spdx.json; do
