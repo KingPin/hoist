@@ -4,6 +4,8 @@ import (
 	"context"
 	"github.com/KingPin/hoist/internal/docker"
 	"github.com/KingPin/hoist/internal/state"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -63,6 +65,9 @@ func TestManual(t *testing.T) {
 		t.Fatal(err, r)
 	}
 	f.services[0].Current.ID = "old"
+	if _, err := Run(ctx, f, o); err == nil {
+		t.Fatal("second rollback bypassed suppression")
+	}
 	delete(o, "ROLLBACK")
 	r, err = Run(ctx, f, o)
 	if err == nil || r[0].Status != "known_bad" {
@@ -89,5 +94,33 @@ func TestProgressAndHistory(t *testing.T) {
 	e := rows[0].Event()
 	if e.Replicas != 1 || e.Project != "a" || e.Health != "verified" {
 		t.Fatal(e)
+	}
+}
+
+func TestRetryPreservesSuppression(t *testing.T) {
+	f, o := fixture(t)
+	ctx := context.Background()
+	f.services = f.services[:1]
+	key := state.Key("a", o["CACHE_LOCATION"], "a")
+	rec := state.Record{Phase: "known_bad", Previous: "old", Candidate: "new"}
+	if err := state.Save(o["CACHE_LOCATION"], key, rec); err != nil {
+		t.Fatal(err)
+	}
+	o["RETRY"] = "a/a"
+	o["MIN_AGE"] = "24h"
+	if _, err := Run(ctx, f, o); err == nil || f.deploys.Load() != 0 {
+		t.Fatal("bypassed minimum age")
+	}
+	delete(o, "MIN_AGE")
+	hook := filepath.Join(t.TempDir(), "fail")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 42\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.services[0].Labels["com.sumguy.hoist.script.update"] = hook
+	if _, err := Run(ctx, f, o); err == nil {
+		t.Fatal("expected hook failure")
+	}
+	if got, err := state.Load(o["CACHE_LOCATION"], key); err != nil || got != rec {
+		t.Fatal("suppression lost", got, err)
 	}
 }

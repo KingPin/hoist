@@ -95,6 +95,9 @@ func (r *Result) previous(ctx context.Context, c client) error {
 	if a == nil || a.Image != r.Service.Image || a.Candidate != r.Service.Current.ID || a.Previous == "" || a.Previous == a.Candidate {
 		return errors.New("no verified previous deployment matching current image")
 	}
+	if r.suppressed.Candidate == a.Previous {
+		return errors.New("rollback target suppressed, use --retry after resolving the failure")
+	}
 	old, err := c.Local(ctx, a.Previous)
 	if err != nil {
 		return err

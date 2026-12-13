@@ -33,7 +33,8 @@ type client interface {
 }
 
 type Result struct {
-	progress func(Progress)
+	suppressed state.Record
+	progress   func(Progress)
 	PlanEntry
 	Recovery, VerifiedHealth string
 	Duration                 time.Duration
@@ -114,14 +115,14 @@ func batches(rows []Result, limit int, key func(*Result) string, work func([]*Re
 	wg.Wait()
 }
 
-func validate(r *Result) error {
+func validate(r *Result, rollback bool) error {
 	if v := r.Labels["healthcheck.timeout"]; v != "" {
 		n, err := strconv.ParseUint(v, 10, 31)
 		if err != nil || n == 0 {
 			return errors.New("invalid healthcheck.timeout")
 		}
 	}
-	if cmd := r.Labels["script.update"]; cmd != "" && r.Update {
+	if cmd := r.Labels["script.update"]; cmd != "" && r.Update && !rollback {
 		args := strings.Fields(cmd)
 		if len(args) == 0 || !filepath.IsAbs(args[0]) {
 			return errors.New("update hook must be absolute")
@@ -180,7 +181,8 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			}
 			r.history = h
 			r.loaded = true
-			err = validate(r)
+			r.suppressed = records[r.Key]
+			err = validate(r, cfg.Mode == "rollback")
 			if err == nil {
 				done := r.begin("preflight")
 				err = c.Preflight(ctx, &r.Service)
@@ -226,7 +228,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				continue
 			}
 			r.Candidate = v.image
-			rec := records[r.Key]
+			rec := r.suppressed
 			switch {
 			case r.Candidate.ID == r.Service.Current.ID:
 				r.Status = "no_change"
@@ -237,6 +239,8 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			case cfg.Mode == "retry" && r.Target() == cfg.Target:
 				if rec.Phase != "known_bad" || rec.Candidate != r.Candidate.ID {
 					r.fail(errors.New("retry requires a matching suppressed candidate"))
+				} else if err := r.hold(cfg, time.Now()); err != nil {
+					r.fail(err)
 				}
 			case rec.Phase == "known_bad" && rec.Candidate == r.Candidate.ID:
 				r.Status = "known_bad"
@@ -296,7 +300,8 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			r.fail(errors.New("missing worker outcome"))
 		}
 		if r.loaded {
-			if r.Status != "no_change" && r.Status != "available" && r.Status != "peer_checked" && r.Status != "known_bad" && r.Status != "minimum_age" && r.Status != "cooldown" && r.Status != "constraint_blocked" && r.Status != "group_aborted" {
+			switch r.Status {
+			case "update_failed", "unhealthy", "updated", "manual_rollback":
 				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
 			}
 			if r.Err == nil {

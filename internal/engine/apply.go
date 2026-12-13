@@ -24,6 +24,12 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		record.Phase = phase
 		return state.Save(dir, r.Key, record)
 	}
+	restore := func() error {
+		if r.suppressed.Phase != "" {
+			return state.Save(dir, r.Key, r.suppressed)
+		}
+		return mark("")
+	}
 	timeout := cfg.HealthTimeout
 	if v := r.Labels["healthcheck.timeout"]; v != "" {
 		n, _ := strconv.Atoi(v)
@@ -52,7 +58,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 				return
 			}
 		}
-		r.Err = errors.Join(r.Err, mark(""))
+		r.Err = errors.Join(r.Err, restore())
 	}
 	if len(hook) > 0 {
 		if err := mark("hook"); err != nil {
@@ -149,9 +155,9 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		return
 	}
 	r.Recovery = "rolled_back"
-	phase := ""
 	if unhealthy {
-		phase = "known_bad"
+		r.Err = errors.Join(r.Err, mark("known_bad"))
+	} else {
+		r.Err = errors.Join(r.Err, restore())
 	}
-	r.Err = errors.Join(r.Err, mark(phase))
 }
