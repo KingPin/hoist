@@ -13,9 +13,21 @@ import (
 	"time"
 )
 
+func serve(t *testing.T, handler http.HandlerFunc) {
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		handler(w, r)
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return w.Result(), nil
+	})
+}
 func TestDelivery(t *testing.T) {
 	var slack, generic int
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/slack" {
 			slack++
 			return
@@ -28,10 +40,9 @@ func TestDelivery(t *testing.T) {
 		if generic == 1 {
 			w.WriteHeader(503)
 		}
-	}))
-	defer s.Close()
+	})
 	dir := t.TempDir()
-	cfg := map[string]string{"CACHE_LOCATION": dir, "GLOBAL_GENERIC_WEBHOOK": s.URL + "/secret", "GLOBAL_SLACK_WEBHOOK": s.URL + "/slack"}
+	cfg := map[string]string{"CACHE_LOCATION": dir, "GLOBAL_GENERIC_WEBHOOK": "http://webhook" + "/secret", "GLOBAL_SLACK_WEBHOOK": "http://webhook" + "/slack"}
 	e := Event{Key: "x", Container: "test", Status: "update_success", NewID: "sha256:abc"}
 	send := func() error { return Deliver(context.Background(), cfg, []Event{e}) }
 	if err := send(); err == nil || strings.Contains(err.Error(), "secret") {
@@ -40,17 +51,17 @@ func TestDelivery(t *testing.T) {
 	files, _ := os.ReadDir(dir)
 	for _, f := range files {
 		raw, _ := os.ReadFile(filepath.Join(dir, f.Name()))
-		if strings.Contains(string(raw), s.URL) {
+		if strings.Contains(string(raw), "http://webhook") {
 			t.Fatal("saved URL")
 		}
 	}
 	e.Status = ""
-	if err := send(); err != nil {
-		t.Fatal(err)
+	if n, err := DeliverCount(context.Background(), cfg, []Event{e}); err != nil || n != 1 || Cached(cfg, e) != "sha256:abc" {
+		t.Fatal(n, err, Cached(cfg, e))
 	}
 	e.Status = "update_success"
-	if err := send(); err != nil {
-		t.Fatal(err)
+	if n, err := DeliverCount(context.Background(), cfg, []Event{e}); err != nil || n != 0 {
+		t.Fatal(n, err)
 	}
 	if generic != 2 || slack != 1 {
 		t.Fatalf("generic %d slack %d", generic, slack)
@@ -58,7 +69,7 @@ func TestDelivery(t *testing.T) {
 }
 func TestRollup(t *testing.T) {
 	var n int
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
 		n++
 		var data struct {
 			Embeds []struct{ Description string }
@@ -71,9 +82,8 @@ func TestRollup(t *testing.T) {
 		if !strings.Contains(d, " more") || len([]rune(d)) > 4096 {
 			t.Errorf("unexpected description size %d", len(d))
 		}
-	}))
-	defer s.Close()
-	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_DISCORD_WEBHOOK": s.URL, "WEBHOOK_ROLLUP": "true", "WEBHOOK_ROLLUP_CHANNELS": "discord"}
+	})
+	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_DISCORD_WEBHOOK": "http://webhook", "WEBHOOK_ROLLUP": "true", "WEBHOOK_ROLLUP_CHANNELS": "discord"}
 	var events []Event
 	for i := 0; i < 80; i++ {
 		events = append(events, Event{Key: string(rune('a' + i)), Container: strings.Repeat("界", 120), Status: "update_success", NewID: "id"})
@@ -86,7 +96,7 @@ func TestRollup(t *testing.T) {
 	}
 }
 func TestPing(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/start":
 			http.Redirect(w, r, "/", 302)
@@ -95,9 +105,8 @@ func TestPing(t *testing.T) {
 		case "/":
 			io.WriteString(w, "ok")
 		}
-	}))
-	defer s.Close()
-	cfg := map[string]string{"HEALTHCHECKS_PING_URL": s.URL}
+	})
+	cfg := map[string]string{"HEALTHCHECKS_PING_URL": "http://webhook"}
 	if Ping(context.Background(), cfg, "") != nil || Ping(context.Background(), cfg, "start") == nil {
 		t.Fatal("redirect")
 	}

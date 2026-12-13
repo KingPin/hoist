@@ -95,12 +95,12 @@ func destinations(cfg, labels map[string]string) []destination {
 }
 
 type pending struct {
-	Event            Event
-	Destination, Key string
+	Event                     Event
+	Destination, Key, Service string
 }
 type journal struct {
-	Last    map[string]string
-	Pending []pending
+	Last, Digest map[string]string
+	Pending      []pending
 }
 
 func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -125,17 +125,34 @@ func (j *journal) save(path string) error {
 
 // Deliver runs under the application lock. Empty status resolves pending routes only.
 func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
+	_, err := DeliverCount(ctx, cfg, events)
+	return err
+}
+
+func Cached(cfg map[string]string, e Event) string {
+	raw, err := os.ReadFile(filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json"))
+	var j journal
+	if err != nil || json.Unmarshal(raw, &j) != nil {
+		return ""
+	}
+	return j.Digest[hash(e.Key)]
+}
+
+func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (int, error) {
 	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
 	j := journal{}
 	if raw, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(raw, &j) != nil {
-			return errors.New("invalid delivery journal")
+			return 0, errors.New("invalid delivery journal")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return 0, err
 	}
 	if j.Last == nil {
 		j.Last = map[string]string{}
+	}
+	if j.Digest == nil {
+		j.Digest = map[string]string{}
 	}
 	routes := map[string]destination{}
 	changed := false
@@ -151,18 +168,21 @@ func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
 				continue
 			}
 			j.Last[k] = fingerprint
-			j.Pending = append(j.Pending, pending{e, k, hash([]string{k, fingerprint})})
+			j.Pending = append(j.Pending, pending{e, k, hash([]string{k, fingerprint}), hash(e.Key)})
 			changed = true
 		}
 	}
 	if changed {
 		if err := j.save(path); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	groups := map[string][]pending{}
+	var order []string
+	latest := map[string]string{}
 	var errs []error
 	for _, p := range j.Pending {
+		latest[p.Service] = p.Event.NewID
 		d, ok := routes[p.Destination]
 		if !ok {
 			errs = append(errs, fmt.Errorf("%s: notification destination unavailable", p.Event.Container))
@@ -172,9 +192,14 @@ func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
 		if d.Rollup {
 			group = hash(d)
 		}
+		if len(groups[group]) == 0 {
+			order = append(order, group)
+		}
 		groups[group] = append(groups[group], p)
 	}
-	for _, batch := range groups {
+	completed := map[string]string{}
+	for _, key := range order {
+		batch := groups[key]
 		d := routes[batch[0].Destination]
 		if err := send(ctx, cfg, d, batch); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
@@ -183,13 +208,25 @@ func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
 		sent := map[string]bool{}
 		for _, p := range batch {
 			sent[p.Key] = true
+			completed[p.Service] = latest[p.Service]
 		}
 		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
 		if err := j.save(path); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return errors.Join(errs...)
+	for _, p := range j.Pending {
+		delete(completed, p.Service)
+	}
+	if len(completed) > 0 {
+		for k, v := range completed {
+			j.Digest[k] = v
+		}
+		if err := j.save(path); err != nil {
+			return 0, err
+		}
+	}
+	return len(completed), errors.Join(errs...)
 }
 
 func request(ctx context.Context, seconds int, method, endpoint string, body []byte, headers http.Header) error {
