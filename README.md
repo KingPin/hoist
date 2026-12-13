@@ -42,7 +42,7 @@ hoist --pending --verbose
 
 - `--doctor` checks the installation, schedules, health and Compose configuration.
 - `--explain` describes selection and policy decisions. `--dry-run` gives a compact readiness report. Both use local data.
-- `--check` contacts registries without pulling layers or deploying. Verbose output shows the lookup method, fallback reasons and timings. Supported inline Docker Hub and GHCR logins work directly over HTTPS.
+- `--check` contacts registries without pulling layers or deploying. Verbose output shows the lookup method, fallback reasons and timings. Supported Docker Hub and GHCR logins work directly over HTTPS. RC6 also verifies digest pins and supports anonymous checks for public Stirling PDF images. See the [lookup and fallback rules](docs/v2-operations.md#rc6-command-guide).
 - `--pending` inspects queued notifications. `--retry-notify` **sends** them.
 
 Limit a preview by running container name with `hoist --dry-run --only demo-web-1`. A blocked preflight returns exit 1 in previews and checks. Review the original Compose files, profiles and environment before proceeding. Services built locally without an image reference are skipped.

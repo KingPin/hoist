@@ -4,7 +4,7 @@ Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a liv
 
 ## RC6 command guide
 
-Use RC6 for authenticated registry checks, compact previews and paginated Discord summaries. Run `hoist --version` first.
+RC6 separates fleet counts, names slow operations and checks pinned manifests directly. Run `hoist --version` first.
 
 | Command | Behavior |
 | --- | --- |
@@ -21,7 +21,11 @@ Use RC6 for authenticated registry checks, compact previews and paginated Discor
 
 Human output falls back to the first 12 characters of the running image ID when version metadata is missing. JSON retains full IDs. Verbose lists report effective channels after global defaults, service overrides and disabled policies. They do not test delivery. Terminal progress is transient. Use `--verbose` for persistent timing lines and registry lookup methods.
 
-`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible Docker Hub and GHCR tags, Hoist requests the matching platform directly over HTTPS. RC6 checks the target registry in the default `~/.docker/config.json`. An unrelated login does not disable anonymous lookups. Supported inline username and password or access token credentials go only to the matching fixed token endpoint. The resulting bearer token is used for manifest requests. Redirects are refused.
+`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible Docker Hub and GHCR tags and SHA256 pins, Hoist requests the matching platform directly over HTTPS. Hoist checks the target registry in the default `~/.docker/config.json`. An unrelated login does not disable anonymous lookups. Supported inline username and password or access token credentials go only to the matching fixed token endpoint. The resulting bearer token is used for manifest requests. Redirects are refused.
+
+For digest pins, Hoist verifies the raw manifest against the requested digest before using it. For an image index it also verifies the child manifest for the running platform. An up-to-date pin only confirms the pinned content. It does not track a moving tag.
+
+The additional HTTPS path is limited to public images under `docker.stirlingpdf.com/stirlingtools/`. It requests an anonymous pull token from the fixed Docker Hub token endpoint. It never uses a stored login on this path. Matching custom registry credentials defer to Docker. Other custom hosts also use Docker.
 
 A credential store, matching credential helper, ambiguous credentials, explicit service auth file, custom context or Docker binary, registry mirrors and unsupported registries use Docker CLI manifest inspection. Failed direct checks also fall back to Docker. Use `hoist --check --verbose` to see the method and fallback reason. An HTTPS line followed by a Docker CLI line means Docker handled the final comparison. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
 
@@ -41,7 +45,9 @@ Within one project preflight batch, services sharing a working directory, ordere
 
 `PARALLEL` caps concurrent workers across pulls and deployment. Optional `PULL_PARALLEL` and `DEPLOY_PARALLEL` lower the corresponding limit. Zero inherits the total limit. After preflight, independent deployments can overlap downloads. Members of an update group wait for all its candidate decisions, and deployment within a project remains serialized. Identical image references share a pull only with the same platform and authentication file.
 
-Noninteractive runs report progress every 15 seconds unless quiet or JSON output is requested. Phase times show active wall time per phase. Concurrent operations in the same phase count once and different phases can overlap. See `phase_ms` in JSON and the [notification guide](notifications-v2.md) for delivery counts. Limit large previews with `--only` and include every replica of each selected service.
+Service summaries count all discovered services before name filters. Among the remaining services, those with update or notification enabled are selected. A checked service reached a registry comparison or live pull, including failed attempts and services sharing a lookup. Local builds and preflight blocks count as selected but do not reach the registry. The disabled count covers services with both labels off or absent. Use `--explain` or `--json` to see disabled rows individually. JSON includes a `summary` object and per-service `checked` flag. The live metrics `hoist_services_checked` and `hoist_containers_discovered` now follow these definitions.
+
+Interactive progress identifies the oldest operation after five seconds. Noninteractive runs report progress every 15 seconds unless quiet or JSON output is requested. Verbose output lists up to three slowest operations. When a direct check falls back, the final method is shown with the full lookup duration, including the direct attempt. Phase times show active wall time per phase. Concurrent operations in the same phase count once and different phases can overlap. See `phase_ms` in JSON and the [notification guide](notifications-v2.md) for delivery counts. Limit large previews with `--only` and include every replica of each selected service.
 
 ### Read-only RC6 smoke test
 
