@@ -26,10 +26,10 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		n, _ := strconv.Atoi(v)
 		timeout = time.Duration(n) * time.Second
 	}
-	wait := func(ctx context.Context) error {
+	wait := func(ctx context.Context, img docker.Image) error {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		return c.WaitHealthy(ctx, s, o.Seconds("HEALTHCHECK_INTERVAL"))
+		return c.WaitHealthy(ctx, s, o.Seconds("HEALTHCHECK_INTERVAL"), img)
 	}
 	hook := strings.Fields(r.Labels["script.update"])
 	abort := func(cause error, restart bool) {
@@ -78,7 +78,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		return
 	}
 	if err == nil && config.True(r.Labels["healthcheck.wait"]) {
-		err = wait(ctx)
+		err = wait(ctx, r.Candidate)
 	}
 	if err == nil {
 		r.Status = "updated"
@@ -102,7 +102,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	if err = mark("rollback"); err == nil {
 		err = c.Deploy(ctx, s, s.Current)
 		if err == nil {
-			err = wait(ctx)
+			err = wait(ctx, s.Current)
 		}
 	}
 	if err != nil {

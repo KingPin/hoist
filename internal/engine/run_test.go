@@ -32,7 +32,7 @@ func (f *fake) Deploy(ctx context.Context, s docker.Service, img docker.Image) e
 	f.deploys.Add(1)
 	return nil
 }
-func (f *fake) WaitHealthy(ctx context.Context, s docker.Service, d time.Duration) error {
+func (f *fake) WaitHealthy(ctx context.Context, s docker.Service, d time.Duration, img docker.Image) error {
 	if f.unhealthy && f.deploys.Load() == 1 {
 		return docker.ErrUnhealthy
 	}

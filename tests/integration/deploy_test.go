@@ -120,7 +120,7 @@ func TestPinnedDeploy(t *testing.T) {
 		t.Fatalf("expected unhealthy second replica, got %v", err)
 	}
 	run("tag", candidate, tag)
-	if err = client.Deploy(ctx, updated, s.Current); err != nil {
+	if err = client.Deploy(ctx, s, s.Current); err != nil {
 		t.Fatal(err)
 	}
 	if err = client.WaitHealthy(ctx, updated, time.Second, s.Current); err != nil {

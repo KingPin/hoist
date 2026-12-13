@@ -16,8 +16,8 @@ case "$*" in
     "compose "*"config --hash web") echo "web abc" ;;
     "compose "*"ps --all -q web") echo web ;;
     "image inspect old") echo '[{"Id":"old"}]' ;;
-    "image inspect test:latest"|"image inspect new") echo '[{"Id":"new","Config":{"Labels":{"org.opencontainers.image.version":"1.2.3"}}}]' ;;
-    "compose "*" pull "*| "compose pull "*|"pull test:latest") [[ -z "${FAIL_PULL:-}" ]] ;;
+    "image inspect test@sha256:"*|"image inspect test:latest"|"image inspect new") echo '[{"Id":"new","Config":{"Labels":{"org.opencontainers.image.version":"1.2.3"}}}]' ;;
+    "compose "*" pull "*| "compose pull "*|"pull test:latest") [[ -z "${FAIL_PULL:-}" ]] || exit 1; printf "Digest: sha256:%064d\n" 1 ;;
     "compose "*"up "*)
         [[ "$*" == *"--no-deps"* ]]
         if [[ "$*" == *"-f - "* ]]; then

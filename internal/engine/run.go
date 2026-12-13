@@ -23,7 +23,7 @@ type client interface {
 	Preflight(context.Context, *docker.Service) error
 	Pull(context.Context, docker.Service, string) (docker.Image, error)
 	Deploy(context.Context, docker.Service, docker.Image) error
-	WaitHealthy(context.Context, docker.Service, time.Duration) error
+	WaitHealthy(context.Context, docker.Service, time.Duration, docker.Image) error
 	Stop(context.Context, docker.Service) error
 	Start(context.Context, docker.Service) error
 }
