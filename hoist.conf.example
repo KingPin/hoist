@@ -9,13 +9,12 @@
 # Maximum concurrent workers (default 1, values 0 and 1 run serially).
 # PARALLEL=4
 
-# Directory for lock/cache/notification state files. The default resolves to a
-# per-user private dir (/tmp/hoist-<uid>, mode 0700) so runs by different users
-# on the same host (e.g. root and a rootless-docker user) don't collide on
-# root-owned files in a shared /tmp. Use a persistent absolute path for
-# unattended runs so hook recovery records and pending notifications survive
-# temporary-directory cleanup. The executing user must own this directory.
-# CACHE_LOCATION=/var/cache/hoist
+# Directory for lock, recovery and notification state. The running user must
+# own it with mode 0700. Go RC3 defaults to /var/lib/hoist for root, otherwise
+# $XDG_STATE_HOME/hoist or $HOME/.local/state/hoist. Leave unset for automatic
+# migration of the previous Go default on first write. See docs/recovery-v2.md.
+# Bash v1 still defaults to /tmp/hoist-<uid>.
+# CACHE_LOCATION=/var/lib/hoist
 
 # Path to docker binary (default docker on PATH).
 # DOCKER_BINARY=/usr/bin/docker

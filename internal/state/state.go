@@ -16,6 +16,10 @@ func Acquire(dir string) (release func(), held bool, err error) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return
 	}
+	return lockDirectory(dir)
+}
+
+func lockDirectory(dir string) (release func(), held bool, err error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return

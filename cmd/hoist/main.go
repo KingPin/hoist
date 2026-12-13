@@ -18,10 +18,9 @@ import (
 	"github.com/KingPin/hoist/internal/notify"
 	"github.com/KingPin/hoist/internal/scheduler"
 	"github.com/KingPin/hoist/internal/selfupdate"
-	"github.com/KingPin/hoist/internal/state"
 )
 
-var version = "2.0.0-rc.2"
+var version = "2.0.0-rc.3"
 
 const usage = `hoist — update or notify about Compose services selected by labels
 
@@ -98,6 +97,9 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 	info, _ := os.Stdout.Stat()
 	_, disabled := os.LookupEnv("NO_COLOR")
 	u := &output{cfg: cfg, start: time.Now(), color: !cfg.NoColor && !disabled && info != nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"}
+	if u.color {
+		u.terminal = os.Stdout
+	}
 	log.SetOutput(u)
 	defer log.SetOutput(os.Stderr)
 	switch cfg.Mode {
@@ -128,7 +130,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 	default:
 		return errors.New("unsupported operation")
 	}
-	release, held, err := state.Acquire(cfg.Cache)
+	release, held, err := opts.AcquireState()
 	if err != nil {
 		return err
 	}
@@ -143,6 +145,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		return nil
 	}
 	defer release()
+	cfg.Cache = opts["CACHE_LOCATION"]
 	if cfg.LogFile != "" {
 		f, err := os.OpenFile(cfg.LogFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
 		if err != nil {
@@ -195,7 +198,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		if r.Notify {
 			events = append(events, r.Event())
 		}
-		views = append(views, describe(r, cfg.Verbose))
+		views = append(views, describe(r, cfg.Verbose, opts))
 	}
 	n, deliveryErr := notify.DeliverCount(ctx, opts, events)
 	if deliveryErr != nil {

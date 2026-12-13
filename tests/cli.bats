@@ -53,7 +53,11 @@ live_fixture() {
     [ -e "$HOME/up" ]
     run "$bin"
     [ "$status" = 0 ]
-    [[ "$output" = *"1 no-change"* ]]
+    if [[ -n ${HOIST_BIN:-} ]]; then
+        [[ "$output" = *"1 up to date"* && "$output" != *": pull "* ]]
+    else
+        [[ "$output" = *"1 no-change"* ]]
+    fi
     [ "$(grep -c 'up -d' "$HOME/calls")" = 1 ]
 }
 

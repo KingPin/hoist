@@ -437,3 +437,27 @@ func Release(ctx context.Context, cfg map[string]string, current, version, link 
 	}
 	return errors.Join(errs...)
 }
+
+// Channels describes configured routes without exposing addresses or credentials.
+func Channels(cfg, labels map[string]string) []string {
+	p, err := parsePolicy(cfg)
+	if err != nil {
+		return nil
+	}
+	var channels []string
+	for _, d := range destinations(cfg, labels) {
+		if p.channel[d.Channel] == "off" {
+			continue
+		}
+		name := d.Channel
+		if d.Rollup {
+			name += " (rollup)"
+		}
+		if !p.allows(d.Channel, "update_success") {
+			name += " (failures)"
+		}
+		channels = append(channels, name)
+	}
+	slices.Sort(channels)
+	return channels
+}

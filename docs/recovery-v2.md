@@ -1,6 +1,14 @@
 # Hoist v2 service recovery
 
-Use a separate persistent `CACHE_LOCATION` for each Docker daemon. The directory must belong to the account running Hoist and have mode 0700. The default `/tmp/hoist-<uid>` can disappear during a reboot or cleanup. Losing it also loses the history, interruption markers and ownership records for retained images.
+Use a separate persistent `CACHE_LOCATION` for each Docker daemon. The directory must belong to the account running Hoist and have mode 0700.
+
+## Upgrading to RC3
+
+With no explicit `CACHE_LOCATION`, root uses `/var/lib/hoist`. Other users get `$XDG_STATE_HOME/hoist` when that variable is absolute, otherwise `$HOME/.local/state/hoist`. Keep the same environment for scheduled and interactive runs. An explicit path still wins, including `CACHE_LOCATION=/tmp`, which retains the per-user temporary directory and risks data loss during cleanup.
+
+Stop older schedules before upgrading. When the old default `/tmp/hoist-<uid>` exists, read-only commands continue using it. The first command taking the run lock copies recovery records, history, pending deliveries and release metadata into a private staging directory. Hoist locks the old and new directories through that run and publishes the new directory with one rename. The old files stay in place as a snapshot. Keep the new directory's `.migrated-v2` marker so stale records will never be imported again.
+
+Leave the destination absent for automatic migration. If both paths exist without a migration marker, Hoist stops. Review both sets of recovery records and explicitly set `CACHE_LOCATION` to the authoritative directory before resuming. If downgrading, point the older binary at the current records after checking format compatibility. Never run two versions against the same fleet.
 
 ## Inspect a deployment
 

@@ -92,3 +92,20 @@ setup() {
     run "$HOIST_BIN" --explain
     [[ "$output" == *'Update enabled'* && "$output" != *'update=true'* ]]
 }
+
+@test "RC3 identifies the registry backend and preserves read-only output modes" {
+    run "$HOIST_BIN" --check --parallel 4 --verbose
+    [ "$status" = 0 ]
+    [[ "$output" == *"Parallelism: 4"* && "$output" == *"demo/web: Docker CLI"* ]]
+    [[ "$output" == *"running 1.2.2"* ]]
+    run "$HOIST_BIN" --check --verbose --json
+    [ "$status" = 0 ]
+    jq -e '.services[0].image_id | length == 71' <<<"$output"
+    for pass in 1 2; do
+        run "$HOIST_BIN" --doctor
+        [ "$status" = 0 ]
+        [[ "$output" == *"AUTO-ROLLBACK"* && "$output" == *"0 errors"* ]]
+    done
+    [ ! -e "$HOME/cache" ]
+    [ ! -e "$HOME/up" ]
+}

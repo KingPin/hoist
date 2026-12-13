@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/engine"
+	"github.com/KingPin/hoist/internal/notify"
 )
 
 type serviceView struct {
@@ -34,13 +36,14 @@ type serviceView struct {
 	Containers []string       `json:"containers,omitempty"`
 	Files      []string       `json:"compose_files,omitempty"`
 	Policy     []string       `json:"policy,omitempty"`
+	Channels   []string       `json:"notification_channels,omitempty"`
 	Routes     []string       `json:"notification_labels,omitempty"`
 	Cached     string         `json:"last_notified_id,omitempty"`
 }
 
-func describe(r engine.Result, verbose bool) serviceView {
+func describe(r engine.Result, verbose bool, opts config.Options) serviceView {
 	s := r.Service
-	v := serviceView{Project: s.Project, Service: s.Name, Image: s.Image, Current: s.Current.ID, Version: s.Current.Version, Candidate: r.Candidate.ID, Replicas: len(s.Replicas), Health: r.Health(), Update: r.Update, Notify: r.Notify, Status: r.Status, Recovery: r.Recovery, Duration: r.Duration.Milliseconds()}
+	v := serviceView{Project: s.Project, Service: s.Name, Image: s.Image, Current: s.Current.ID, Version: s.Current.Version, Candidate: r.Candidate.ID, Replicas: len(s.Replicas), Health: r.Health(), Update: r.Update, Notify: r.Notify, Status: r.Status, Recovery: r.Recovery, Duration: r.Duration.Round(time.Millisecond).Milliseconds()}
 	if v.Service == "" {
 		v.Service = r.Selected[0]
 	}
@@ -62,6 +65,9 @@ func describe(r engine.Result, verbose bool) serviceView {
 	}
 	if verbose {
 		v.Files = s.Files
+		if r.Notify {
+			v.Channels = notify.Channels(opts, r.Labels)
+		}
 		for _, rep := range s.Replicas {
 			v.Containers = append(v.Containers, fmt.Sprintf("%s %s %s %s", rep.Name, rep.ID, rep.Status, rep.Health))
 		}
@@ -80,9 +86,15 @@ type output struct {
 	start    time.Time
 	file     *slog.Logger
 	color    bool
+	mu       sync.Mutex
+	terminal io.Writer
+	active   int
+	stop     chan struct{}
 }
 
 func (u *output) log(level slog.Level, msg string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if u.cfg.JSON && level >= slog.LevelWarn {
 		u.warnings = append(u.warnings, msg)
 	}
@@ -91,6 +103,9 @@ func (u *output) log(level slog.Level, msg string) {
 	}
 	if u.cfg.JSON || level == slog.LevelDebug && !u.cfg.Verbose || u.cfg.Quiet && level < slog.LevelWarn {
 		return
+	}
+	if u.active > 0 {
+		fmt.Fprint(u.terminal, "\r\033[K")
 	}
 	fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), msg)
 }
@@ -110,16 +125,76 @@ func (u *output) progress(e engine.Progress) {
 		u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", u.cfg.Parallel))
 		return
 	}
-	detail := fmt.Sprintf("%s: %s %s (%s)", clean(e.Target), e.Stage, clean(e.Image), count(e.Replicas, "replica"))
-	level := slog.LevelDebug
+	if u.terminal != nil && !u.cfg.Verbose && !u.cfg.JSON && !u.cfg.Quiet {
+		u.activity(e)
+	}
+	level := slog.LevelInfo
+	detail := clean(e.Target) + ": " + e.Stage
 	if e.Elapsed > 0 {
-		detail += fmt.Sprintf(" in %s", elapsed(e.Elapsed))
-	} else if e.Stage != "preflight" {
-		level = slog.LevelInfo
+		detail += " in " + elapsed(e.Elapsed)
+		level = slog.LevelDebug
+	} else {
+		detail += " " + clean(e.Image) + " (" + count(e.Replicas, "replica") + ")"
+		if e.Stage == "preflight" || e.Stage == "pull" || e.Stage == "check" {
+			level = slog.LevelDebug
+		}
 	}
 	u.log(level, detail)
 }
-func elapsed(d time.Duration) time.Duration { return max(time.Millisecond, d.Round(time.Millisecond)) }
+
+// Operations may finish out of order. Keep a single transient line per run.
+func (u *output) activity(e engine.Progress) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if e.Elapsed == 0 {
+		u.active++
+		if u.active == 1 {
+			u.stop = make(chan struct{})
+			go u.refresh(u.stop)
+		}
+	} else {
+		u.active--
+		if u.active == 0 {
+			close(u.stop)
+		}
+	}
+	u.draw()
+}
+
+func (u *output) refresh(stop <-chan struct{}) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			u.mu.Lock()
+			if u.stop == stop && u.active > 0 {
+				u.draw()
+			}
+			u.mu.Unlock()
+		}
+	}
+}
+
+func (u *output) draw() {
+	fmt.Fprint(u.terminal, "\r\033[K")
+	if u.active > 0 {
+		action := "Working"
+		if u.cfg.Mode == "check" {
+			action = "Checking registry"
+		}
+		fmt.Fprintf(u.terminal, "%s · %s active · %s", action, count(u.active, "operation"), elapsed(time.Since(u.start)))
+	}
+}
+
+func elapsed(d time.Duration) string {
+	if d < time.Second {
+		return max(time.Millisecond, d.Round(time.Millisecond)).String()
+	}
+	return fmt.Sprintf("%.2fs", d.Seconds())
+}
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 {
@@ -164,14 +239,18 @@ func (u *output) table(rows []serviceView) {
 	fmt.Fprintln(w, "SERVICE\tPROJECT\tIMAGE\tVERSION\tREPLICAS\tHEALTH\tUPDATE\tNOTIFY\tPOLICY")
 	yn := map[bool]string{true: "yes", false: "no"}
 	for _, v := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\n", dash(v.Service), dash(v.Project), dash(v.Image), dash(v.Version), v.Running, v.Replicas, dash(v.Health), yn[v.Update], yn[v.Notify], dash(strings.Join(v.Policy, ", ")))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\n", dash(v.Service), dash(v.Project), dash(v.Image), versionOrID(v.Version, v.Current), v.Running, v.Replicas, dash(v.Health), yn[v.Update], yn[v.Notify], dash(strings.Join(v.Policy, ", ")))
 	}
 	w.Flush()
 	if u.cfg.Verbose {
 		for _, v := range rows {
-			fmt.Printf("%s/%s  image=%s  notified=%s  files=%s  routes=%s\n", clean(v.Project), clean(v.Service), dash(v.Current), dash(v.Cached), dash(strings.Join(v.Files, ", ")), dash(strings.Join(v.Routes, ", ")))
+			fmt.Printf("%s/%s  image=%s  notified=%s  files=%s  routes=%s\n", clean(v.Project), clean(v.Service), versionOrID("", v.Current), versionOrID("", v.Cached), dash(strings.Join(v.Files, ", ")), dash(strings.Join(v.Channels, ", ")))
 			for _, c := range v.Containers {
-				fmt.Println("  ", clean(c))
+				parts := strings.Fields(clean(c))
+				if len(parts) > 1 {
+					parts[1] = versionOrID("", parts[1])
+				}
+				fmt.Println("  ", strings.Join(parts, " "))
 			}
 		}
 	}
@@ -246,6 +325,12 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			text += fmt.Sprintf(" · %d replicas", v.Replicas)
 		}
 		label := strings.TrimPrefix(v.Project+"/"+v.Service, "/")
+		switch v.Status {
+		case engine.NoChange:
+			text += " · " + versionOrID(v.Version, v.Current)
+		case engine.Available:
+			text += " · running " + versionOrID(v.Version, v.Current)
+		}
 		msg := clean(label + ": " + text)
 		if u.color {
 			color := "36"
@@ -263,7 +348,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	if u.cfg.Mode == "dry-run" || u.cfg.Mode == "explain" {
 		u.log(slog.LevelInfo, fmt.Sprintf("%d eligible to update, %d eligible to notify (no pulls)", updates, notifications))
 	} else {
-		text := fmt.Sprintf("%s checked, %d updated, %d notified, %d no-change", count(len(rows), "service"), counts["updated"], n, counts["no_change"])
+		text := fmt.Sprintf("%s checked, %d updated, %d notified, %d up to date", count(len(rows), "service"), counts["updated"], n, counts["no_change"])
 		for _, k := range strings.Fields("available unknown skipped paused constraint_blocked group_aborted minimum_age cooldown known_bad update_failed unhealthy manual_rollback not_compose_managed") {
 			if counts[k] > 0 {
 				text += fmt.Sprintf(", %d %s", counts[k], strings.ReplaceAll(k, "_", "-"))

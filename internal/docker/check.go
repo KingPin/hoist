@@ -25,12 +25,8 @@ type manifest struct {
 	}
 }
 
-func (c Client) manifest(ctx context.Context, args []string, ref string) (manifest, error) {
+func parseManifest(data []byte) (manifest, error) {
 	var m manifest
-	data, err := c.command(ctx, "", nil, append(args, "manifest", "inspect", ref)...)
-	if err != nil {
-		return m, err
-	}
 	if json.Unmarshal(data, &m) != nil || m.SchemaVersion != 2 {
 		return m, errors.New("invalid or unsupported registry manifest")
 	}
@@ -43,12 +39,35 @@ func (c Client) Check(ctx context.Context, s Service, authfile string) (string, 
 	if !sha256Digest.MatchString(s.Current.ID) || s.Image == "" || strings.HasPrefix(s.Image, "-") || s.Invalid != "" {
 		return "", errors.New("invalid local image or service identity")
 	}
+	if authfile == "" && (c.Binary == "docker" || c.Binary == "") {
+		if id := c.checkHub(ctx, s); id != "" {
+			return id, nil
+		}
+	}
+	if c.OnCheck != nil {
+		c.OnCheck(s, "Docker CLI")
+	}
 	args, cleanup, err := registryArgs(authfile)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
-	m, err := c.manifest(ctx, args, s.Image)
+	return c.resolve(ctx, s, func(digest string) (manifest, error) {
+		ref := s.Image
+		if digest != "" {
+			repo, _, _ := strings.Cut(s.Image, "@")
+			ref = digestRef(repo, digest)
+		}
+		data, err := c.command(ctx, "", nil, append(args, "manifest", "inspect", ref)...)
+		if err != nil {
+			return manifest{}, err
+		}
+		return parseManifest(data)
+	})
+}
+
+func (c Client) resolve(ctx context.Context, s Service, fetch func(digest string) (manifest, error)) (string, error) {
+	m, err := fetch("")
 	if err != nil {
 		return "", err
 	}
@@ -78,8 +97,7 @@ func (c Client) Check(ctx context.Context, s Service, authfile string) (string, 
 		if digest == "" {
 			return "", errors.New("registry has no matching platform")
 		}
-		repo, _, _ := strings.Cut(s.Image, "@")
-		m, err = c.manifest(ctx, args, digestRef(repo, digest))
+		m, err = fetch(digest)
 		if err != nil {
 			return "", err
 		}

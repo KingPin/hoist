@@ -94,3 +94,11 @@ func TestFailedRouteDeliversInOrder(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+func TestChannelSummary(t *testing.T) {
+	cfg := map[string]string{"GLOBAL_SLACK_WEBHOOK": "secret", "GLOBAL_GENERIC_WEBHOOK": "secret", "GLOBAL_MATRIX_HOMESERVER": "incomplete", "NOTIFY_POLICIES": "slack:off, generic:failures"}
+	got := Channels(cfg, map[string]string{"ntfy.url": "private", "script.notify": "private"})
+	if !slices.Equal(got, []string{"generic (failures)", "ntfy", "script"}) {
+		t.Fatal(got)
+	}
+}

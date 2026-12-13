@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -40,12 +41,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if cfg.JSON {
 			return errors.Join(err, jsonOut.Encode(checks))
 		}
-		for _, item := range checks {
-			if !cfg.Quiet || item.Status != "ok" {
-				fmt.Printf("%-8s %-18s %s\n", item.Status, clean(item.Check), clean(item.Detail))
-			}
-		}
-		return err
+		return errors.Join(err, printDoctor(os.Stdout, checks, cfg.Quiet))
 	case "history":
 		history, err := state.Attempts(cfg.Cache)
 		if err != nil {
@@ -96,30 +92,27 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			return err
 		}
 	}
-	for _, p := range plan {
-		r := engine.Result{PlanEntry: p}
-		if r.Status == "" {
-			r.Status = engine.Eligible
-			if cfg.Mode == "check" {
-				start := time.Now()
-				id, e := c.Check(ctx, p.Service, p.Labels["registry.authfile"])
-				r.Duration = time.Since(start)
-				switch {
-				case e != nil:
-					r.Status = engine.Unknown
-					r.Err = e
-				case id == p.Service.Current.ID:
-					r.Status = engine.NoChange
-				default:
-					r.Status = engine.Available
-				}
-				r.Candidate.ID = id
+	var checks []engine.Result
+	if cfg.Mode == "check" {
+		if cfg.Verbose && !cfg.JSON {
+			u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", cfg.Parallel))
+			c.OnCheck = func(s docker.Service, method string) {
+				u.log(slog.LevelDebug, clean(s.Project+"/"+s.Name)+": "+method)
 			}
+		}
+		checks = engine.Check(ctx, plan, cfg.Parallel, c.Check, u.progress)
+	}
+	for i, p := range plan {
+		r := engine.Result{PlanEntry: p}
+		if checks != nil {
+			r = checks[i]
+		} else if r.Status == "" {
+			r.Status = engine.Eligible
 		}
 		if r.Err != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
 		}
-		v := describe(r, cfg.Verbose)
+		v := describe(r, cfg.Verbose, o)
 		if cfg.Mode == "explain" && r.Status == engine.Eligible {
 			switch {
 			case r.Update && r.Notify:

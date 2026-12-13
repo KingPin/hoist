@@ -15,6 +15,7 @@ import (
 type Client struct {
 	Binary  string
 	Timeout time.Duration
+	OnCheck func(Service, string) // Optional concurrent registry backend trace.
 }
 
 // Run executes hooks with their own process group. The caller owns the deadline.
