@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -50,11 +51,42 @@ func schedule(ctx context.Context, backend, s string) (string, error) {
 	if len(fields) != 5 {
 		return "", errors.New("expected five cron fields")
 	}
-	const term = `(\*|[0-9]+(-[0-9]+)?|[A-Za-z]{3}(-[A-Za-z]{3})?)(/[1-9][0-9]*)?`
-	valid := regexp.MustCompile("^" + term + "(," + term + ")*$")
-	for _, f := range fields {
-		if !valid.MatchString(f) {
-			return "", fmt.Errorf("invalid cron field %q", f)
+	for i, f := range fields {
+		hi := []int{59, 23, 31, 12, 7}[i]
+		names := []string{"", "", "", "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC", "SUN MON TUE WED THU FRI SAT"}[i]
+		for _, term := range strings.Split(f, ",") {
+			rng, step, hasStep := strings.Cut(term, "/")
+			if hasStep {
+				n, err := strconv.ParseUint(step, 10, 32)
+				if err != nil || n == 0 {
+					return "", fmt.Errorf("invalid cron step %q", step)
+				}
+			}
+			if rng == "*" {
+				continue
+			}
+			ends := strings.Split(rng, "-")
+			if len(ends) > 2 {
+				return "", fmt.Errorf("invalid cron range %q", rng)
+			}
+			lo := []int{0, 0, 1, 1, 0}[i]
+			for _, v := range ends {
+				n, err := strconv.ParseUint(v, 10, 32)
+				if err != nil {
+					idx := slices.Index(strings.Fields(names), strings.ToUpper(v))
+					if idx < 0 {
+						return "", fmt.Errorf("invalid cron name %q", v)
+					}
+					if i == 3 {
+						idx++
+					}
+					n = uint64(idx)
+				}
+				if int(n) < lo || int(n) > hi {
+					return "", fmt.Errorf("out of range cron field %q", f)
+				}
+				lo = int(n)
+			}
 		}
 	}
 	return strings.Join(fields, " "), nil
@@ -206,6 +238,18 @@ func manage(ctx context.Context, o map[string]string, backend string, personal b
 			fmt.Printf("%s\n%s", p, b)
 		}
 	}
+	if action == "status" && len(existing) > 0 && backend == "systemd" {
+		args := []string{"show", "hoist.timer", "--property=ActiveState,UnitFileState,NextElapseUSecRealtime,LastTriggerUSec"}
+		if personal {
+			args = append([]string{"--user"}, args...)
+		}
+		c := exec.CommandContext(ctx, "systemctl", args...)
+		c.Stdout = os.Stdout
+		c.Stderr = os.Stderr
+		if err := c.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "Timer metadata unavailable:", err)
+		}
+	}
 	if action == "status" || action == "remove" && len(existing) == 0 {
 		return len(existing) > 0, nil
 	}
@@ -241,6 +285,9 @@ func manage(ctx context.Context, o map[string]string, backend string, personal b
 		}
 	} else {
 		if personal {
+			if err := exec.CommandContext(ctx, "systemctl", "--user", "show-environment").Run(); err != nil {
+				return false, fmt.Errorf("user systemd unavailable, run in a login session or use --scope system: %w", err)
+			}
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				return false, err
 			}
@@ -288,11 +335,13 @@ func manage(ctx context.Context, o map[string]string, backend string, personal b
 
 func Run(ctx context.Context, o map[string]string) error {
 	input := bufio.NewScanner(os.Stdin)
+	prompted := false
 	ask := func(prompt string) string {
 		st, err := os.Stdin.Stat()
 		if err != nil || st.Mode()&os.ModeCharDevice == 0 {
 			return ""
 		}
+		prompted = true
 		fmt.Fprint(os.Stderr, prompt+" ")
 		if !input.Scan() {
 			return ""
@@ -354,6 +403,9 @@ func Run(ctx context.Context, o map[string]string) error {
 		}
 	}
 	if scope == "user" {
+		if o["USER"] != "" {
+			return errors.New("--user requires --scope system")
+		}
 		if backend == "cron" {
 			return errors.New("user schedules require systemd --user")
 		}
@@ -391,6 +443,14 @@ func Run(ctx context.Context, o map[string]string) error {
 			if o["USER"] == "" {
 				return errors.New("provide --user")
 			}
+		}
+	}
+	if prompted && action == "install" && o["DRY_RUN"] != "true" {
+		prompt := fmt.Sprintf("Install %s %s schedule %q? [y/N]", scope, backend, o["SCHEDULE"])
+		answer := strings.ToLower(ask(prompt))
+		if answer != "y" && answer != "yes" {
+			fmt.Println("Cancelled.")
+			return nil
 		}
 	}
 	_, err := manage(ctx, o, backend, scope == "user")

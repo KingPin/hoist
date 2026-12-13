@@ -64,3 +64,31 @@ func TestUserSchedule(t *testing.T) {
 	check("install", false)
 	check("remove", false)
 }
+
+func TestCronBounds(t *testing.T) {
+	for _, expr := range []string{"65 * * * *", "0 24 * * *", "0 0 0 * *", "0 0 1 FOO *", "0 0 * * 8", "0 0 * * FRI-MON", "0 0 * * */0"} {
+		if _, err := schedule(context.Background(), "cron", expr); err == nil {
+			t.Error("accepted", expr)
+		}
+	}
+	if _, err := schedule(context.Background(), "cron", "0,30 0-6 * JAN-DEC MON-FRI"); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestMissingBus(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir)
+	o := map[string]string{"CRON": "install", "SCOPE": "user", "SCHEDULE": "hourly"}
+	if err := Run(context.Background(), o); err == nil {
+		t.Fatal("no user bus")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "systemd")); !os.IsNotExist(err) {
+		t.Fatal("wrote before probing")
+	}
+	o["USER"] = "root"
+	o["CRON"] = "print"
+	if err := Run(context.Background(), o); err == nil {
+		t.Fatal("accepted --user")
+	}
+}
