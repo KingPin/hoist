@@ -32,6 +32,25 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestNotifyChannelSelection(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	if err := os.WriteFile(p, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOIST_CONFIG", p)
+	for _, args := range [][]string{{"--test-notify", ""}, {"--test-notify="}} {
+		if _, err := Parse(args, "hoist"); err == nil {
+			t.Errorf("explicit empty channel would send to every destination: %q", args)
+		}
+	}
+	for _, args := range [][]string{{"--test-notify"}, {"--test-notify", "--json"}} {
+		o, err := Parse(args, "hoist")
+		if err != nil || o.Runtime().Mode != "test-notify" || o.Runtime().Target != "" {
+			t.Errorf("omitted channel should still select all destinations: %q: %v", args, err)
+		}
+	}
+}
+
 func TestCronFlags(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "hoist.conf")
 	os.WriteFile(p, []byte("TAG=fromfile\nPARALLEL=3\n"), 0600)
