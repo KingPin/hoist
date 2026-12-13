@@ -43,7 +43,7 @@ type serviceView struct {
 
 func describe(r engine.Result, verbose bool, opts config.Options) serviceView {
 	s := r.Service
-	v := serviceView{Project: s.Project, Service: s.Name, Image: s.Image, Current: s.Current.ID, Version: s.Current.Version, Candidate: r.Candidate.ID, Replicas: len(s.Replicas), Health: r.Health(), Update: r.Update, Notify: r.Notify, Status: r.Status, Recovery: r.Recovery, Duration: r.Duration.Milliseconds()}
+	v := serviceView{Project: s.Project, Service: s.Name, Image: s.Image, Current: s.Current.ID, Version: s.Current.Version, Candidate: r.Candidate.ID, Replicas: len(s.Replicas), Health: r.Health(), Update: r.Update, Notify: r.Notify, Status: r.Status, Recovery: r.Recovery, Duration: r.Duration.Round(time.Millisecond).Milliseconds()}
 	if v.Service == "" {
 		v.Service = r.Selected[0]
 	}
@@ -325,8 +325,11 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			text += fmt.Sprintf(" · %d replicas", v.Replicas)
 		}
 		label := strings.TrimPrefix(v.Project+"/"+v.Service, "/")
-		if v.Status == engine.NoChange || v.Status == engine.Available {
+		switch v.Status {
+		case engine.NoChange:
 			text += " · " + versionOrID(v.Version, v.Current)
+		case engine.Available:
+			text += " · running " + versionOrID(v.Version, v.Current)
 		}
 		msg := clean(label + ": " + text)
 		if u.color {
