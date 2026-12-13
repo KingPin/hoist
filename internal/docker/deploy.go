@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-var ErrDrift = errors.New("project changed or cannot be verified before deployment")
+var ErrDrift = errors.New("project changed or cannot be verified")
 var ErrUnhealthy = errors.New("replica exited or unhealthy")
 
 func (c Client) compose(ctx context.Context, s Service, img string, cmd ...string) ([]byte, error) {
@@ -187,7 +187,7 @@ func (c Client) Deploy(ctx context.Context, s Service, img Image) error {
 	return nil
 }
 
-func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Duration) error {
+func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Duration, expected Image) error {
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
@@ -198,6 +198,9 @@ func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Durati
 		}
 		ready := true
 		for _, r := range rows {
+			if r.Image != expected.ID {
+				return fmt.Errorf("%s: %w: unexpected image during health check", r.Name, ErrDrift)
+			}
 			if r.State.Status == "dead" || r.State.Status == "exited" || r.State.Health.Status == "unhealthy" {
 				return fmt.Errorf("%s: %w", r.Name, ErrUnhealthy)
 			}
@@ -219,6 +222,12 @@ func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Durati
 func (c Client) Stop(ctx context.Context, s Service) error {
 	if !s.prepared {
 		return errors.New("stop requires preflight")
+	}
+	if err := c.checkConfig(ctx, s); err != nil {
+		return errors.Join(ErrDrift, err)
+	}
+	if err := c.verifyIDs(ctx, s); err != nil {
+		return errors.Join(ErrDrift, err)
 	}
 	for i, r := range s.Replicas {
 		if _, err := c.command(ctx, "", nil, "stop", r.ID); err != nil {

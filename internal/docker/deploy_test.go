@@ -63,7 +63,7 @@ func TestDeploy(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 	t.Setenv("HEALTH", "unhealthy")
-	if err = c.WaitHealthy(ctx, s, time.Millisecond); !errors.Is(err, ErrUnhealthy) {
+	if err = c.WaitHealthy(ctx, s, time.Millisecond, img); !errors.Is(err, ErrUnhealthy) {
 		t.Fatal(err)
 	}
 }
@@ -85,7 +85,11 @@ func TestPreflightRefusal(t *testing.T) {
 func TestStopFailureRestoresPrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("CALLS", path)
-	c := fake(t, `echo "$*" >>"$CALLS"; [ "$*" != "stop bbb" ]`)
+	c := fake(t, `case "$*" in
+ "compose "*"config --hash web") echo "web stable";;
+ "compose "*"ps --all -q web") echo "aaa bbb ccc";;
+ *) echo "$*" >>"$CALLS"; [ "$*" != "stop bbb" ];;
+ esac`)
 	s := service(t)
 	s.prepared = true
 	s.Replicas = append(s.Replicas, Container{ID: "bbb"}, Container{ID: "ccc"})
@@ -143,10 +147,21 @@ func TestRejectReplacedReplica(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("REPLICA", "bbb")
+	if err := c.Stop(ctx, s); !errors.Is(err, ErrDrift) {
+		t.Fatalf("expected stop refusal before command, got %v", err)
+	}
 	if err := c.Deploy(ctx, s, Image{ID: "new"}); err == nil {
 		t.Fatal("accepted concurrent change")
 	}
 	if _, err := os.Stat(filepath.Join(s.WorkDir, "override")); !os.IsNotExist(err) {
 		t.Fatal("ran up after changed replica")
+	}
+}
+
+func TestWaitRefusesChangedImage(t *testing.T) {
+	s := service(t)
+	c := fake(t, fakeCompose)
+	if err := c.WaitHealthy(context.Background(), s, time.Millisecond, Image{ID: "new"}); !errors.Is(err, ErrDrift) {
+		t.Fatalf("expected image drift, got %v", err)
 	}
 }

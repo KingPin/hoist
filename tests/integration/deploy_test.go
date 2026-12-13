@@ -97,7 +97,7 @@ func TestPinnedDeploy(t *testing.T) {
 	if err = client.Deploy(ctx, s, img); err != nil {
 		t.Fatal(err)
 	}
-	if err = client.WaitHealthy(ctx, s, time.Second); err != nil {
+	if err = client.WaitHealthy(ctx, s, time.Second, img); err != nil {
 		t.Fatal(err)
 	}
 	updated := lookup(name, "app")
@@ -110,7 +110,7 @@ func TestPinnedDeploy(t *testing.T) {
 	run("exec", updated.Replicas[1].ID, "touch", "/tmp/fail")
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		err = client.WaitHealthy(ctx, updated, time.Second)
+		err = client.WaitHealthy(ctx, updated, time.Second, img)
 		if err != nil {
 			break
 		}
@@ -123,7 +123,7 @@ func TestPinnedDeploy(t *testing.T) {
 	if err = client.Deploy(ctx, updated, s.Current); err != nil {
 		t.Fatal(err)
 	}
-	if err = client.WaitHealthy(ctx, updated, time.Second); err != nil {
+	if err = client.WaitHealthy(ctx, updated, time.Second, s.Current); err != nil {
 		t.Fatal(err)
 	}
 	if lookup(name, "app").Current.ID != original || run("image", "inspect", "-f", "{{.Id}}", tag) != candidate {
