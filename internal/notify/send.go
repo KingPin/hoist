@@ -101,6 +101,8 @@ type pending struct {
 type journal struct {
 	Last, Digest map[string]string
 	Pending      []pending
+	Failed       map[string]bool
+	Sent         map[string]time.Time
 }
 
 func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -146,22 +148,25 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	if j.Digest == nil {
 		j.Digest = map[string]string{}
 	}
+	if j.Failed == nil {
+		j.Failed = map[string]bool{}
+	}
+	if j.Sent == nil {
+		j.Sent = map[string]time.Time{}
+	}
+	policy, err := parsePolicy(cfg)
+	if err != nil {
+		return 0, err
+	}
 	routes := map[string]destination{}
 	changed := false
 	for _, e := range events {
 		for _, d := range destinations(cfg, e.Labels) {
 			k := hash([]string{e.Key, hash(d)})
 			routes[k] = d
-			if e.Status == "" {
-				continue
+			if j.enqueue(policy, d, k, e) {
+				changed = true
 			}
-			fingerprint := hash([]string{e.OldID, e.NewID, e.Status})
-			if j.Last[k] == fingerprint {
-				continue
-			}
-			j.Last[k] = fingerprint
-			j.Pending = append(j.Pending, pending{Event: e, Destination: k, Key: hash([]string{k, fingerprint}), Service: hash(e.Key), Channel: d.Channel})
-			changed = true
 		}
 	}
 	if changed {
@@ -180,6 +185,9 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 			errs = append(errs, fmt.Errorf("%s: notification destination unavailable", p.Event.Container))
 			continue
 		}
+		if !policy.allows(d.Channel, p.Event.Status) {
+			continue
+		}
 		group := p.Key
 		if d.Rollup {
 			group = hash(d)
@@ -190,16 +198,24 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 		groups[group] = append(groups[group], p)
 	}
 	completed := map[string]string{}
+	blocked := map[string]bool{}
 	for _, key := range order {
 		batch := groups[key]
+		if blocked[batch[0].Destination] {
+			continue
+		}
 		d := routes[batch[0].Destination]
 		if err := send(ctx, cfg, d, batch); err != nil {
+			for _, p := range batch {
+				blocked[p.Destination] = true
+			}
 			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
 			continue
 		}
 		sent := map[string]bool{}
 		for _, p := range batch {
 			sent[p.Key] = true
+			j.Sent[p.Destination+p.Event.Status] = time.Now().UTC()
 			completed[p.Service] = latest[p.Service]
 		}
 		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
@@ -378,7 +394,14 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 func Release(ctx context.Context, cfg map[string]string, current, version, link string) error {
 	e := Event{Status: "self_update_available", OldVersion: current, NewVersion: version, Image: link}
 	var errs []error
+	policy, err := parsePolicy(cfg)
+	if err != nil {
+		return err
+	}
 	for _, ch := range []string{"discord", "slack", "generic"} {
+		if !policy.allows(ch, e.Status) {
+			continue
+		}
 		if endpoint := cfg["GLOBAL_"+strings.ToUpper(ch)+"_WEBHOOK"]; endpoint != "" {
 			if err := send(ctx, cfg, destination{Channel: ch, Endpoint: endpoint}, []pending{{Event: e}}); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", ch, err))
