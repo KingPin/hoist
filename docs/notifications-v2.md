@@ -44,7 +44,7 @@ Inspection reports the container, channel, event type and new image ID without p
 
 Hoist stores pending messages in `delivery-v2.json` under `CACHE_LOCATION`. Keep that directory private and persistent. A failed recipient does not cause successful recipients to receive duplicates on the next run. A crash between remote acceptance and local acknowledgement can still repeat a delivery. Failures block later messages on the same route during that attempt, so a recovery cannot overtake a failed alert.
 
-Changing an endpoint, credentials or rollup mode can strand pending messages. Hoist reports a missing destination and keeps messages bound to the original recipient. Restore the matching route only if it is still trusted. Disabled policies leave matching messages in the journal until allowed again.
+Switching rollup mode in RC4 preserves queued messages when the service, endpoint, credentials and room still match. Changing the recipient or credentials can strand pending messages. Hoist reports a missing destination and keeps messages bound to the original recipient. Restore the matching route only if it is still trusted. Disabled policies leave matching messages in the journal until allowed again.
 
 ## Message details
 

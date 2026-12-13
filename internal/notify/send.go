@@ -186,6 +186,15 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 		for _, d := range destinations(cfg, e.Labels) {
 			k := hash([]string{e.Key, hash(d)})
 			routes[k] = d
+			// RC3 included the display mode in its fingerprint. Resolve both
+			// forms only for this exact service, recipient and credential set.
+			alternate := d
+			alternate.Rollup = !d.Rollup
+			other := hash([]string{e.Key, hash(alternate)})
+			routes[other] = d
+			if j.Last[k] == "" && !j.Failed[k] && (j.Last[other] != "" || j.Failed[other]) {
+				k = other
+			}
 			if j.enqueue(policy, d, k, e) {
 				changed = true
 			}
