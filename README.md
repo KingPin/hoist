@@ -90,7 +90,7 @@ For system-wide config, place `hoist.conf` at `/etc/hoist/hoist.conf`.
 
 - Docker with the `compose` subcommand (`docker compose`)
 - `jq`
-- Bash 4.3+ (macOS ships 3.2 by default — `brew install bash`)
+- Bash 4.4+ (macOS ships 3.2 by default — `brew install bash`)
 
 ## Usage
 

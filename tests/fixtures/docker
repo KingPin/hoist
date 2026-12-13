@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+echo "$*" >> "$HOME/calls"
+case "$1" in
+ ps) [[ -z "$FAIL_PS" ]] || exit 1; echo web ;;
+ inspect) echo '[{"Id":"web","Name":"/web","Image":"sha256:old","Config":{"Image":"test:latest","Labels":{"com.docker.compose.version":"2","com.docker.compose.service":"web","com.docker.compose.project":"demo","com.docker.compose.project.working_dir":"/srv/demo","com.sumguy.hoist.update":"true","org.hotio.pullio.notify":"yes","com.sumguy.hoist.notify":"false"}}}]' ;;
+ *) exit 42 ;;
+esac

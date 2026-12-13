@@ -80,7 +80,7 @@ _load_config() {
     elif [[ -f "$(dirname "$0")/hoist.conf" ]];         then cfg="$(dirname "$0")/hoist.conf"
     elif [[ -f /etc/hoist/hoist.conf ]];                then cfg=/etc/hoist/hoist.conf
     fi
-    [[ -n $cfg ]] && { log "Loading config: $cfg"; source "$cfg"; }
+    [[ -n $cfg ]] && { source "$cfg"; }
 }
 
 # All startup side effects (config load, arg parsing, environment validation,
@@ -89,7 +89,7 @@ _load_config() {
 _init() {
 _load_config
 
-while [[ "$1" != "" ]]; do
+while (( $# )); do
     case "$1" in
     --dry-run)    DRY_RUN=true; VERBOSE=true ;;
     --verbose)    VERBOSE=true ;;
@@ -207,11 +207,11 @@ done
 # `TAG=nightly` (config / Ansible).
 TAG="$(_normalize_tag "$TAG")"
 
-# Bash 4.3+ check runs after arg parse so --version/--help still work on macOS
+# Bash 4.4+ check runs after arg parse so --version/--help still work on macOS
 # system bash 3.2 — users need a way to diagnose what they have installed.
-# 4.3 is required for `wait -n` used by the parallel worker pool.
-if [[ -z ${BASH_VERSINFO+x} ]] || (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3) )); then
-    echo "Error: hoist requires bash 4.3+ (current: ${BASH_VERSION:-unknown})." >&2
+# 4.4 is required for readarray -d.
+if [[ -z ${BASH_VERSINFO+x} ]] || (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    echo "Error: hoist requires bash 4.4+ (current: ${BASH_VERSION:-unknown})." >&2
     echo "  macOS: brew install bash, then ensure the Homebrew bash is first in PATH" >&2
     echo "         (e.g. /opt/homebrew/bin or /usr/local/bin), or invoke hoist with that bash explicitly." >&2
     echo "  Verify with: bash --version" >&2
@@ -269,7 +269,16 @@ _validate_maintenance_window "$MAINTENANCE_WINDOW" || exit 2
 # lock then aborts the whole run). Namespace the shared default into a per-user
 # private dir so runs by different users on the same host never collide. A
 # custom CACHE_LOCATION is taken as-is (the caller owns partitioning it).
-if [[ "$CACHE_LOCATION" == "/tmp" ]]; then
+if [[ $DRY_RUN == true || $DO_LIST == true ]]; then
+    LOG_FILE=""
+    HEALTHCHECKS_PING_URL=""
+    if [[ $DRY_RUN == true && $DO_LIST != true ]]; then
+        CACHE_LOCATION=$(mktemp -d) || exit 1
+        trap 'rm -rf -- "$CACHE_LOCATION"' EXIT
+    elif [[ $CACHE_LOCATION == /tmp ]]; then
+        CACHE_LOCATION="/tmp/hoist-${EUID}"
+    fi
+elif [[ "$CACHE_LOCATION" == "/tmp" ]]; then
     CACHE_LOCATION="/tmp/hoist-${EUID}"
     mkdir -p "$CACHE_LOCATION" 2>/dev/null \
         || { echo "Error: cannot create CACHE_LOCATION: $CACHE_LOCATION" >&2; exit 1; }
@@ -2823,7 +2832,7 @@ if [[ $DO_SELF_UPDATE == true ]]; then
     _self_update_check true "$FORCE"
 fi
 
-if [[ $UPDATE_CHECK != "off" ]]; then
+if [[ $UPDATE_CHECK != "off" && $DRY_RUN != true && $DO_LIST != true ]]; then
     _self_update_check false false
 fi
 
@@ -2879,7 +2888,7 @@ fi
 
 # Serialize runs (after --list, which is read-only and needs no lock) so the
 # shared run-result/rollup/name state below isn't clobbered by an overlapping run.
-_acquire_run_lock
+[[ $DRY_RUN == true ]] || _acquire_run_lock
 
 rm -f "${CACHE_LOCATION}"/hoist-*.run-result "${CACHE_LOCATION}"/hoist-*.rollup "${CACHE_LOCATION}"/hoist-*.name "${CACHE_LOCATION}"/hoist-group-*.failed 2>/dev/null || true
 rmdir "${CACHE_LOCATION}"/hoist-compose-*.deduped 2>/dev/null || true
