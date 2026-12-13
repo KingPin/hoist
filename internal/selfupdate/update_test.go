@@ -1,12 +1,14 @@
 package selfupdate
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,5 +68,48 @@ func TestUpdate(t *testing.T) {
 	raw, _ := os.ReadFile(bin)
 	if string(raw) != "original" {
 		t.Fatal("replaced on failure")
+	}
+}
+
+func TestInstallCandidate(t *testing.T) {
+	dir := t.TempDir()
+	asset := filepath.Join(dir, "candidate")
+	cmd := exec.Command("go", "build", "-o", asset, "../../cmd/hoist")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+	data, err := os.ReadFile(asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
+		body := data
+		if strings.HasSuffix(r.URL.Path, ".sha256") {
+			body = []byte(fmt.Sprintf("%x", sha256.Sum256(data)))
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})
+	bin := filepath.Join(dir, "hoist")
+	if err := os.WriteFile(bin, []byte("old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(context.Background(), bin, "99.0.0"); err == nil {
+		t.Fatal("accepted mismatched release version")
+	}
+	if b, _ := os.ReadFile(bin); string(b) != "old" {
+		t.Fatal("overwrote working binary")
+	}
+	out, err := exec.Command(asset, "--version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := strings.TrimPrefix(strings.TrimSpace(string(out)), "hoist v")
+	if err := install(context.Background(), bin, version); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(bin); err != nil || !bytes.Equal(b, data) {
+		t.Fatal("verified executable missing")
 	}
 }

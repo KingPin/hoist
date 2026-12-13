@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -206,6 +207,12 @@ func install(ctx context.Context, bin, version string) error {
 	}
 	if settings["GOOS"] != runtime.GOOS || settings["GOARCH"] != runtime.GOARCH {
 		return errors.New("wrong release target")
+	}
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(probe, f.Name(), "--version").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "hoist v"+version {
+		return errors.New("release version does not match tag")
 	}
 	return os.Rename(f.Name(), bin)
 }
