@@ -96,25 +96,16 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			return err
 		}
 	}
-	for _, p := range plan {
+	var checks []engine.Result
+	if cfg.Mode == "check" {
+		checks = engine.Check(ctx, plan, cfg.Parallel, c.Check, u.progress)
+	}
+	for i, p := range plan {
 		r := engine.Result{PlanEntry: p}
-		if r.Status == "" {
+		if checks != nil {
+			r = checks[i]
+		} else if r.Status == "" {
 			r.Status = engine.Eligible
-			if cfg.Mode == "check" {
-				start := time.Now()
-				id, e := c.Check(ctx, p.Service, p.Labels["registry.authfile"])
-				r.Duration = time.Since(start)
-				switch {
-				case e != nil:
-					r.Status = engine.Unknown
-					r.Err = e
-				case id == p.Service.Current.ID:
-					r.Status = engine.NoChange
-				default:
-					r.Status = engine.Available
-				}
-				r.Candidate.ID = id
-			}
 		}
 		if r.Err != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
