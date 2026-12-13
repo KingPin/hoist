@@ -98,13 +98,19 @@ func (u *output) Write(b []byte) (int, error) {
 	u.log(slog.LevelWarn, strings.TrimSpace(string(b)))
 	return len(b), nil
 }
+func count(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
+}
 func (u *output) progress(e engine.Progress) {
 	if e.Stage == "discovered" {
-		u.log(slog.LevelInfo, fmt.Sprintf("Found %d containers across %d services", e.Replicas, e.Services))
+		u.log(slog.LevelInfo, "Found "+count(e.Replicas, "container")+" across "+count(e.Services, "service"))
 		u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", u.cfg.Parallel))
 		return
 	}
-	detail := fmt.Sprintf("%s: %s %s (%d replicas)", e.Target, e.Stage, e.Image, e.Replicas)
+	detail := fmt.Sprintf("%s: %s %s (%s)", clean(e.Target), e.Stage, clean(e.Image), count(e.Replicas, "replica"))
 	level := slog.LevelDebug
 	if e.Elapsed > 0 {
 		detail += fmt.Sprintf(" in %s", elapsed(e.Elapsed))
@@ -130,6 +136,12 @@ func dash(s string) string {
 }
 func human(s string) string {
 	switch s {
+	case "updated":
+		return "Updated"
+	case "manual_rollback":
+		return "Previous image restored"
+	case "eligible":
+		return "Eligible"
 	case "no_change":
 		return "Up to date"
 	case "available":
@@ -251,7 +263,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	if u.cfg.Mode == "dry-run" || u.cfg.Mode == "explain" {
 		u.log(slog.LevelInfo, fmt.Sprintf("%d eligible to update, %d eligible to notify (no pulls)", updates, notifications))
 	} else {
-		text := fmt.Sprintf("%d services checked, %d updated, %d notified, %d no-change", len(rows), counts["updated"], n, counts["no_change"])
+		text := fmt.Sprintf("%s checked, %d updated, %d notified, %d no-change", count(len(rows), "service"), counts["updated"], n, counts["no_change"])
 		for _, k := range strings.Fields("available unknown skipped paused constraint_blocked group_aborted minimum_age cooldown known_bad update_failed unhealthy manual_rollback not_compose_managed") {
 			if counts[k] > 0 {
 				text += fmt.Sprintf(", %d %s", counts[k], strings.ReplaceAll(k, "_", "-"))

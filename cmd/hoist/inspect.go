@@ -61,7 +61,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			fmt.Println("No matching update attempts.")
 		}
 		for _, a := range history {
-			fmt.Printf("%s  %-24s  %.12s → %.12s  %s %s  %dms  %s\n", a.At.Local().Format(time.DateTime), clean(a.Target), strings.TrimPrefix(a.Previous, "sha256:"), strings.TrimPrefix(a.Candidate, "sha256:"), human(a.Result), human(a.Recovery), a.DurationMS, clean(a.Failure))
+			fmt.Printf("%s  %-24s  %s → %s  %s %s  %dms  %s\n", a.At.Local().Format(time.DateTime), clean(a.Target), versionOrID(a.OldVersion, a.Previous), versionOrID(a.NewVersion, a.Candidate), human(a.Result), human(a.Recovery), a.DurationMS, clean(a.Failure))
 			if cfg.Verbose {
 				fmt.Printf("  %s  %s → %s  health=%s\n", clean(a.Image), dash(a.OldVersion), dash(a.NewVersion), dash(a.Health))
 			}
@@ -121,7 +121,14 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		}
 		v := describe(r, cfg.Verbose)
 		if cfg.Mode == "explain" && r.Status == "eligible" {
-			v.Reason = fmt.Sprintf("update=%t notify=%t", r.Update, r.Notify)
+			switch {
+			case r.Update && r.Notify:
+				v.Reason = "Update enabled, notifications enabled"
+			case r.Update:
+				v.Reason = "Update enabled, notifications disabled"
+			default:
+				v.Reason = "Notifications only"
+			}
 			if !engine.InWindow(o["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
 				v.Status = "outside_window"
 				v.Reason = "outside the maintenance window"
@@ -131,10 +138,10 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 				return e
 			}
 			if rec.Phase != "" {
-				v.Reason += "; recovery state: " + rec.Phase
+				v.Reason += ". Recovery state is " + human(rec.Phase)
 			}
 			if r.Update {
-				v.Reason += "; candidate and group checks pending"
+				v.Reason += ". Candidate and group checks require a live run."
 			}
 		}
 		if len(digests) > 0 {
@@ -143,4 +150,11 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		views = append(views, v)
 	}
 	return u.report(views, 0, err)
+}
+
+func versionOrID(v, id string) string {
+	if v != "" {
+		return clean(v)
+	}
+	return fmt.Sprintf("%.12s", dash(strings.TrimPrefix(id, "sha256:")))
 }

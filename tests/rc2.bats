@@ -82,3 +82,13 @@ setup() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
 }
+
+@test "service counts, explanations and version history use operator-friendly output" {
+    run "$HOIST_BIN" --verbose
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'1 container across 1 service'* && "$output" != *'1 replicas'* && "$output" != *'1 services'* ]]
+    run "$HOIST_BIN" --history
+    [[ "$output" == *'1.2.2'* && "$output" == *'1.2.3'* ]]
+    run "$HOIST_BIN" --explain
+    [[ "$output" == *'Update enabled'* && "$output" != *'update=true'* ]]
+}
