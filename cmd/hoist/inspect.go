@@ -40,12 +40,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if cfg.JSON {
 			return errors.Join(err, jsonOut.Encode(checks))
 		}
-		for _, item := range checks {
-			if !cfg.Quiet || item.Status != "ok" {
-				fmt.Printf("%-8s %-18s %s\n", item.Status, clean(item.Check), clean(item.Detail))
-			}
-		}
-		return err
+		return errors.Join(err, printDoctor(os.Stdout, checks, cfg.Quiet))
 	case "history":
 		history, err := state.Attempts(cfg.Cache)
 		if err != nil {
