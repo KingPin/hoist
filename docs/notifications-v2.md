@@ -1,0 +1,51 @@
+# Notification controls in Hoist v2
+
+Enable `com.sumguy.hoist.notify=true` on a service and configure its destinations in a private `hoist.conf` or service labels. Label values take precedence for individual messages. Rollups use the global destination of each selected channel. A missing global destination falls back to individual delivery. Use [the v2 guide](v2-operations.md) for credential handling, hook trust and recovery.
+
+## Test the route
+
+```sh
+hoist --test-notify generic
+hoist --test-notify
+```
+
+These commands **send real test messages**. A named channel tests just that configured global destination. Omitting the channel tests all configured global destinations, including those disabled for automatic delivery. No service labels, script hooks, recovery records or pending notifications participate. A failed endpoint or a missing requested destination returns an error. The test does not confirm receipt by a human.
+
+## Filter automatic alerts
+
+```ini
+NOTIFY_FAILURES_ONLY=true
+NOTIFY_RECOVERY=true
+NOTIFY_COOLDOWN=30m
+NOTIFY_POLICIES=slack:all,discord:failures,teams:off
+```
+
+The defaults are `false`, `false`, `0s` and an empty policy list. A channel can appear once. Valid names are `discord`, `generic`, `slack`, `telegram`, `gotify`, `ntfy`, `teams`, `matrix` and `script`. Policies override the global failure-only setting.
+
+| Policy | Behavior |
+| --- | --- |
+| `all` | Send routine changes and failures. |
+| `failures` | Report failed updates, including failures followed by rollback. |
+| `off` | Disable new automatic messages and pause deliveries queued for that channel. |
+
+With recovery enabled, both `all` and `failures` routes send `update_recovered` on the next successful update or confirmed unchanged result after a failure. This replaces the routine success message. An automatic rollback alone does not clear an incident. Hoist tracks incidents separately for each service and destination.
+
+Cooldown uses a Go duration such as `15m`, `2h` or `0s`. It suppresses additional events of the same type for that service and destination during the interval after successful delivery. The first failure of an incident, recovery and retries bypass the cooldown. Suppressed events are not queued. Identical consecutive updates are still deduplicated independently. Failure-only and off policies also suppress release announcements on those channels. Heartbeats use separate settings.
+
+## Inspect or retry pending messages
+
+```sh
+hoist --pending
+hoist --pending --json
+hoist --retry-notify
+```
+
+Inspection reports the container, channel, event type and new image ID without printing webhook URLs or tokens. A message queued by RC1 can show an unknown channel. Explicit retry resolves routes using current settings and service labels. It creates no new update events. Retrying a queued script runs the configured notification hook again, so make it idempotent.
+
+Hoist stores pending messages in `delivery-v2.json` under `CACHE_LOCATION`. Keep that directory private and persistent. A failed recipient does not cause successful recipients to receive duplicates on the next run. A crash between remote acceptance and local acknowledgement can still repeat a delivery. Failures block later messages on the same route during that attempt, so a recovery cannot overtake a failed alert.
+
+Changing an endpoint, credentials or rollup mode can strand pending messages. Hoist reports a missing destination and keeps messages bound to the original recipient. Restore the matching route only if it is still trusted. Disabled policies leave matching messages in the journal until allowed again.
+
+## Message details
+
+Individual service notifications include project, service, versions, replica count, health, duration and recovery details when available. The generic webhook keeps its existing image fields and adds optional `host`, `project`, `service`, `replicas`, `health`, `duration_ms`, `recovery`, `rollback_available` and `release_url` fields. Consumers should accept additional fields and the new event types `notification_test` and `update_recovered`. Hoist links to the GitHub releases index only when the OCI source matches the GitHub owner and repository of a `ghcr.io/owner/repository` image. It does not infer a release tag from a version string.
