@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -93,6 +94,12 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 	}
 	var checks []engine.Result
 	if cfg.Mode == "check" {
+		if cfg.Verbose && !cfg.JSON {
+			u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", cfg.Parallel))
+			c.OnCheck = func(s docker.Service, method string) {
+				u.log(slog.LevelDebug, clean(s.Project+"/"+s.Name)+": "+method)
+			}
+		}
 		checks = engine.Check(ctx, plan, cfg.Parallel, c.Check, u.progress)
 	}
 	for i, p := range plan {
