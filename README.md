@@ -2,7 +2,7 @@
 
 Hoist checks running Docker Compose services for newer images. Use labels to choose which services can update automatically and which should only send notifications. Hoist treats replicas as one service and checks the running configuration against Compose before deployment.
 
-**[Go v2.0.0-rc.5](https://github.com/KingPin/hoist/releases/tag/v2.0.0-rc.5) is a prerelease.** The default installer still selects stable Bash v1. See the [v1 guide](docs/v1-bash.md) for the Bash configuration and CLI.
+**[Go v2.0.0-rc.6](https://github.com/KingPin/hoist/releases/tag/v2.0.0-rc.6) is a prerelease.** The default installer still selects stable Bash v1. See the [v1 guide](docs/v1-bash.md) for the Bash configuration and CLI.
 
 ## Install the Go candidate
 
@@ -13,14 +13,14 @@ If you already run Hoist on a schedule, [rehearse the migration](docs/v2-operati
 Download and review the pinned installer.
 
 ```sh
-curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0-rc.5/install.sh
+curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0-rc.6/install.sh
 less install.sh
 ```
 
-Then install RC5 explicitly.
+Then install RC6 explicitly.
 
 ```sh
-HOIST_VERSION=v2.0.0-rc.5 HOIST_NONINTERACTIVE=1 bash install.sh
+HOIST_VERSION=v2.0.0-rc.6 HOIST_NONINTERACTIVE=1 bash install.sh
 hoist --version
 ```
 

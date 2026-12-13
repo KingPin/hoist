@@ -2,9 +2,9 @@
 
 Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
-## RC5 command guide
+## RC6 command guide
 
-Use RC5 for authenticated registry checks, compact previews and paginated Discord summaries. Run `hoist --version` first.
+Use RC6 for authenticated registry checks, compact previews and paginated Discord summaries. Run `hoist --version` first.
 
 | Command | Behavior |
 | --- | --- |
@@ -21,7 +21,7 @@ Use RC5 for authenticated registry checks, compact previews and paginated Discor
 
 Human output falls back to the first 12 characters of the running image ID when version metadata is missing. JSON retains full IDs. Verbose lists report effective channels after global defaults, service overrides and disabled policies. They do not test delivery. Terminal progress is transient. Use `--verbose` for persistent timing lines and registry lookup methods.
 
-`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible Docker Hub and GHCR tags, Hoist requests the matching platform directly over HTTPS. RC5 checks the target registry in the default `~/.docker/config.json`. An unrelated login does not disable anonymous lookups. Supported inline username and password or access token credentials go only to the matching fixed token endpoint. The resulting bearer token is used for manifest requests. Redirects are refused.
+`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible Docker Hub and GHCR tags, Hoist requests the matching platform directly over HTTPS. RC6 checks the target registry in the default `~/.docker/config.json`. An unrelated login does not disable anonymous lookups. Supported inline username and password or access token credentials go only to the matching fixed token endpoint. The resulting bearer token is used for manifest requests. Redirects are refused.
 
 A credential store, matching credential helper, ambiguous credentials, explicit service auth file, custom context or Docker binary, registry mirrors and unsupported registries use Docker CLI manifest inspection. Failed direct checks also fall back to Docker. Use `hoist --check --verbose` to see the method and fallback reason. An HTTPS line followed by a Docker CLI line means Docker handled the final comparison. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
 
@@ -43,7 +43,7 @@ Within one project preflight batch, services sharing a working directory, ordere
 
 Noninteractive runs report progress every 15 seconds unless quiet or JSON output is requested. Phase times show active wall time per phase. Concurrent operations in the same phase count once and different phases can overlap. See `phase_ms` in JSON and the [notification guide](notifications-v2.md) for delivery counts. Limit large previews with `--only` and include every replica of each selected service.
 
-### Read-only RC5 smoke test
+### Read-only RC6 smoke test
 
 Run in Bash or Zsh. Registry checks count toward registry limits. Review project names, paths, image references and error messages before sharing. This command does not send notifications, apply changes or migrate state.
 
@@ -89,7 +89,7 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 For a published release, use the v2-aware installer from this checkout. Substitute an available release tag. The example tag does not imply a release has been published.
 
 ```bash
-HOIST_VERSION=v2.0.0-rc.5 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.0.0-rc.6 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```
