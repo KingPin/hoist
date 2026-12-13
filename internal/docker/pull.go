@@ -10,8 +10,12 @@ import (
 	"strings"
 )
 
-func (c Client) inspectImage(ctx context.Context, ref string) (Image, error) {
-	b, err := c.command(ctx, "", nil, "image", "inspect", ref)
+func (c Client) inspectImage(ctx context.Context, ref, platform string) (Image, error) {
+	args := []string{"image", "inspect"}
+	if platform != "" {
+		args = append(args, "--platform", platform)
+	}
+	b, err := c.command(ctx, "", nil, append(args, ref)...)
 	if err != nil {
 		return Image{}, err
 	}
@@ -99,5 +103,5 @@ func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, er
 	if _, err := c.command(ctx, "", nil, append(args, s.Image)...); err != nil {
 		return Image{}, err
 	}
-	return c.inspectImage(ctx, s.Image)
+	return c.inspectImage(ctx, s.Image, s.Platform)
 }

@@ -86,7 +86,7 @@ func (c Client) Preflight(ctx context.Context, s *Service) error {
 	if err = c.checkConfig(ctx, *s); err != nil {
 		return err
 	}
-	old, err := c.inspectImage(ctx, s.Current.ID)
+	old, err := c.inspectImage(ctx, s.Current.ID, "")
 	if err != nil {
 		return err
 	}

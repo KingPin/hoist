@@ -118,3 +118,19 @@ func TestIsolatedCredentials(t *testing.T) {
 		t.Fatal("invalid temporary credential configuration")
 	}
 }
+
+func TestPlatformInspect(t *testing.T) {
+	c := fake(t, `
+case "$*" in
+"pull --platform linux/arm64 app:latest") exit 0;;
+"image inspect --platform linux/arm64 app:latest") echo '[{"Id":"arm-image"}]';;
+*) exit 1;;
+esac`)
+	s := service(t)
+	s.Platform = "linux/arm64"
+	s.prepared = true
+	got, err := c.Pull(context.Background(), s, "")
+	if err != nil || got.ID != "arm-image" {
+		t.Fatalf("wrong platform: %+v %v", got, err)
+	}
+}
