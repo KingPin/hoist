@@ -1,0 +1,227 @@
+package docker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+var ErrUnhealthy = errors.New("replica exited or unhealthy")
+
+func (c Client) compose(ctx context.Context, s Service, img string, cmd ...string) ([]byte, error) {
+	args := []string{"compose", "--project-directory", s.WorkDir, "-p", s.Project}
+	if files := s.Labels[compose+"project.environment_file"]; files != "" {
+		for _, path := range strings.Split(files, ",") {
+			args = append(args, "--env-file", path)
+		}
+	}
+	for _, file := range s.Files {
+		args = append(args, "-f", file)
+	}
+	var stdin io.Reader
+	if img != "" {
+		// Compose persists the overridden image in Config.Image. Keep the tracked
+		// tag separately so the next invocation can reconstruct the original input.
+		override, err := json.Marshal(map[string]any{"services": map[string]any{s.Name: map[string]any{"image": img, "labels": map[string]string{original: s.Image}}}})
+		if err != nil {
+			return nil, err
+		}
+		stdin = bytes.NewReader(override)
+		args = append(args, "-f", "-")
+	}
+	return c.command(ctx, s.WorkDir, stdin, append(args, cmd...)...)
+}
+
+func (c Client) checkConfig(ctx context.Context, s Service) error {
+	img := ""
+	if s.Labels[original] != "" {
+		img = s.Current.ID
+	}
+	b, err := c.compose(ctx, s, img, "config", "--hash", s.Name)
+	if err != nil {
+		return err
+	}
+	parts := strings.Fields(string(b))
+	if len(parts) != 2 || parts[0] != s.Name || parts[1] != s.Labels[compose+"config-hash"] {
+		return errors.New("Compose configuration changed or cannot be reproduced")
+	}
+	return nil
+}
+
+func (c Client) Preflight(ctx context.Context, s *Service) error {
+	s.prepared = false
+	if s.Invalid != "" || !serviceName.MatchString(s.Name) || !projectName.MatchString(s.Project) || !filepath.IsAbs(s.WorkDir) || len(s.Files) == 0 || len(s.Replicas) == 0 || s.Current.ID == "" || s.Image == "" || strings.HasPrefix(s.Image, "-") {
+		return errors.New("invalid Compose service")
+	}
+	files := s.Files
+	if env := s.Labels[compose+"project.environment_file"]; env != "" {
+		files = append(files, strings.Split(env, ",")...)
+	}
+	for _, path := range files {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("expected absolute path: %s", path)
+		}
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("missing Compose input: %s", path)
+		}
+	}
+	b, err := c.compose(ctx, *s, "", "config", "--format", "json")
+	if err != nil {
+		return err
+	}
+	var config struct {
+		Services map[string]struct{ Image, Platform string }
+	}
+	if json.Unmarshal(b, &config) != nil || config.Services[s.Name].Image != s.Image {
+		return errors.New("resolved Compose image does not match running configuration")
+	}
+	s.Platform = config.Services[s.Name].Platform
+	if err = c.checkConfig(ctx, *s); err != nil {
+		return err
+	}
+	old, err := c.inspectImage(ctx, s.Current.ID)
+	if err != nil {
+		return err
+	}
+	if old.ID != s.Current.ID {
+		return errors.New("previous image unavailable")
+	}
+	ids, err := c.ids(ctx, *s)
+	if err != nil {
+		return err
+	}
+	expected := map[string]bool{}
+	for _, r := range s.Replicas {
+		expected[r.ID] = true
+	}
+	for _, id := range ids {
+		if !expected[id] {
+			return errors.New("replicas changed since discovery")
+		}
+		delete(expected, id)
+	}
+	s.prepared = true
+	return nil
+}
+
+func (s Service) PullKey() string {
+	if !s.prepared {
+		return ""
+	}
+	return s.Image + "\x00" + s.Platform
+}
+
+func (c Client) ids(ctx context.Context, s Service) ([]string, error) {
+	b, err := c.compose(ctx, s, "", "ps", "--all", "-q", s.Name)
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(string(b))
+	if len(ids) != len(s.Replicas) {
+		return nil, fmt.Errorf("expected %d replicas, found %d", len(s.Replicas), len(ids))
+	}
+	return ids, nil
+}
+
+func (c Client) replicas(ctx context.Context, s Service) ([]inspection, error) {
+	ids, err := c.ids(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.inspect(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if seen[r.ID] || r.Config.Labels[compose+"project"] != s.Project || r.Config.Labels[compose+"service"] != s.Name {
+			return nil, errors.New("unexpected Compose replica")
+		}
+		seen[r.ID] = true
+	}
+	return rows, nil
+}
+
+func (c Client) Deploy(ctx context.Context, s Service, img Image) error {
+	if !s.prepared || img.ID == "" {
+		return errors.New("deployment requires service preflight and image ID")
+	}
+	if err := c.checkConfig(ctx, s); err != nil {
+		return err
+	}
+	if _, err := c.compose(ctx, s, img.ID, "up", "-d", "--no-deps", "--pull", "never", "--no-build", "--scale", fmt.Sprintf("%s=%d", s.Name, len(s.Replicas)), s.Name); err != nil {
+		return err
+	}
+	rows, err := c.replicas(ctx, s)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.Image != img.ID {
+			return fmt.Errorf("%s: unexpected image ID after recreation", r.Name)
+		}
+		if r.State.Status != "running" {
+			return fmt.Errorf("%s: %w", r.Name, ErrUnhealthy)
+		}
+	}
+	return nil
+}
+
+func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Duration) error {
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	for {
+		rows, err := c.replicas(ctx, s)
+		if err != nil {
+			return err
+		}
+		ready := true
+		for _, r := range rows {
+			if r.State.Status == "dead" || r.State.Status == "exited" || r.State.Health.Status == "unhealthy" {
+				return fmt.Errorf("%s: %w", r.Name, ErrUnhealthy)
+			}
+			if r.State.Status != "running" || r.State.Health.Status != "" && r.State.Health.Status != "healthy" {
+				ready = false
+			}
+		}
+		if ready {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+}
+
+func (c Client) Stop(ctx context.Context, s Service) error {
+	if !s.prepared {
+		return errors.New("stop requires preflight")
+	}
+	for i, r := range s.Replicas {
+		if _, err := c.command(ctx, "", nil, "stop", r.ID); err != nil {
+			s.Replicas = s.Replicas[:i]
+			return errors.Join(err, c.Start(context.WithoutCancel(ctx), s))
+		}
+	}
+	return nil
+}
+
+func (c Client) Start(ctx context.Context, s Service) error {
+	var errs []error
+	for _, r := range s.Replicas {
+		if _, err := c.command(ctx, "", nil, "start", r.ID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

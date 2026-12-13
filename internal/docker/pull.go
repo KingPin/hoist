@@ -1,0 +1,103 @@
+package docker
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func (c Client) inspectImage(ctx context.Context, ref string) (Image, error) {
+	b, err := c.command(ctx, "", nil, "image", "inspect", ref)
+	if err != nil {
+		return Image{}, err
+	}
+	var imgs []inspection
+	if json.Unmarshal(b, &imgs) != nil || len(imgs) != 1 || imgs[0].ID == "" {
+		return Image{}, errors.New("invalid image inspect response")
+	}
+	l := imgs[0].Config.Labels
+	return Image{imgs[0].ID, l[oci+"version"], l[oci+"revision"]}, nil
+}
+
+// Isolate credentials from other workers without changing the active Docker context.
+func authConfig(dir, path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("registry authfile must be absolute")
+	}
+	var cred struct{ Username, Password, Registry string }
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(data, &cred) != nil || cred.Username == "" || cred.Password == "" || cred.Registry == "" {
+		return errors.New("invalid registry authfile")
+	}
+	src := os.Getenv("DOCKER_CONFIG")
+	if src == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		src = filepath.Join(home, ".docker")
+	}
+	src, err = filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	var config struct {
+		CurrentContext string                       `json:"currentContext,omitempty"`
+		Auths          map[string]map[string]string `json:"auths"`
+	}
+	existing, err := os.ReadFile(filepath.Join(src, "config.json"))
+	if err == nil {
+		if err = json.Unmarshal(existing, &config); err != nil {
+			return errors.New("invalid Docker client configuration")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err = os.Symlink(filepath.Join(src, "contexts"), filepath.Join(dir, "contexts")); err != nil {
+		return err
+	}
+	registry := cred.Registry
+	switch strings.TrimSuffix(registry, "/") {
+	case "docker.io", "index.docker.io":
+		registry = "https://index.docker.io/v1/"
+	}
+	config.Auths = map[string]map[string]string{registry: {"auth": base64.StdEncoding.EncodeToString([]byte(cred.Username + ":" + cred.Password))}}
+	data, err = json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "config.json"), data, 0600)
+}
+
+func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, error) {
+	if !s.prepared {
+		return Image{}, errors.New("pull requires preflight")
+	}
+	var args []string
+	if authfile != "" {
+		dir, err := os.MkdirTemp("", "hoist-auth-*")
+		if err != nil {
+			return Image{}, err
+		}
+		defer os.RemoveAll(dir)
+		if err = authConfig(dir, authfile); err != nil {
+			return Image{}, err
+		}
+		args = append(args, "--config", dir)
+	}
+	args = append(args, "pull")
+	if s.Platform != "" {
+		args = append(args, "--platform", s.Platform)
+	}
+	if _, err := c.command(ctx, "", nil, append(args, s.Image)...); err != nil {
+		return Image{}, err
+	}
+	return c.inspectImage(ctx, s.Image)
+}

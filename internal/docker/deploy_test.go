@@ -1,0 +1,120 @@
+package docker
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const fakeCompose = `
+case "$*" in
+ "compose "*config*"--hash web") echo "web ${HASH:-stable}";;
+ "compose "*"config --format json") echo '{"services":{"web":{"image":"app:latest","platform":"linux/amd64"}}}';;
+ "compose "*"ps --all -q web") echo aaa;;
+ "image inspect "*) echo '[{"Id":"'${IMG:-old}'","Config":{"Labels":{"org.opencontainers.image.version":"1.2.0"}}}]';;
+ "inspect aaa") echo '[{"Id":"aaa","Name":"/web-1","Image":"'${ACTUAL:-old}'","Config":{"Image":"app:latest","Labels":{"com.docker.compose.project":"one","com.docker.compose.service":"web"}},"State":{"Status":"running","Health":{"Status":"'${HEALTH:-healthy}'"}}}]';;
+ "pull --platform linux/amd64 app:latest") exit 0;;
+ "compose "*"up "*)
+ [ "$*" = "compose --project-directory $PWD -p one -f $PWD/base.yml -f $PWD/other.yml -f - up -d --no-deps --pull never --no-build --scale web=1 web" ]
+ cat > "$PWD/override";;
+ *) exit 7;;
+esac
+`
+
+func service(t *testing.T) Service {
+	dir := t.TempDir()
+	files := []string{filepath.Join(dir, "base.yml"), filepath.Join(dir, "other.yml")}
+	for _, p := range files {
+		if err := os.WriteFile(p, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Service{Name: "web", Project: "one", WorkDir: dir, Files: files, Image: "app:latest", Current: Image{ID: "old"}, Labels: map[string]string{compose + "config-hash": "stable"}, Replicas: []Container{{Name: "web-1", ID: "aaa"}}}
+}
+
+func TestDeploy(t *testing.T) {
+	ctx := context.Background()
+	c := fake(t, fakeCompose)
+	s := service(t)
+	if err := c.Preflight(ctx, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.PullKey() == "" {
+		t.Fatal("cannot share pull")
+	}
+	t.Setenv("IMG", "new")
+	img, err := c.Pull(ctx, s, "")
+	if err != nil || img.Version != "1.2.0" {
+		t.Fatalf("%v %v", img, err)
+	}
+	if err = c.Deploy(ctx, s, img); err == nil {
+		t.Fatal("accepted wrong image after deployment")
+	}
+	t.Setenv("ACTUAL", "new")
+	if err = c.Deploy(ctx, s, img); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(s.WorkDir, "override"))
+	if err != nil || !strings.Contains(string(data), `"image":"new"`) {
+		t.Fatal(string(data), err)
+	}
+	t.Setenv("HEALTH", "unhealthy")
+	if err = c.WaitHealthy(ctx, s, time.Millisecond); !errors.Is(err, ErrUnhealthy) {
+		t.Fatal(err)
+	}
+}
+
+func TestPreflightRefusal(t *testing.T) {
+	s := service(t)
+	c := fake(t, fakeCompose)
+	t.Setenv("HASH", "other")
+	if err := c.Preflight(context.Background(), &s); err == nil {
+		t.Fatal("accepted changed config")
+	}
+	t.Setenv("HASH", "stable")
+	s.Replicas = append(s.Replicas, Container{ID: "bbb"})
+	if err := c.Preflight(context.Background(), &s); err == nil {
+		t.Fatal("accepted changed replicas")
+	}
+}
+
+func TestStopFailureRestoresPrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("CALLS", path)
+	c := fake(t, `echo "$*" >>"$CALLS"; [ "$*" != "stop bbb" ]`)
+	s := service(t)
+	s.prepared = true
+	s.Replicas = append(s.Replicas, Container{ID: "bbb"}, Container{ID: "ccc"})
+	if err := c.Stop(context.Background(), s); err == nil {
+		t.Fatal("missing stop failure")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "stop aaa\nstop bbb\nstart aaa\n" {
+		t.Fatal(string(got), err)
+	}
+}
+
+func TestIsolatedCredentials(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	original := `{"currentContext":"remote","auths":{"other":{"auth":"not-shared"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "credential")
+	if err := os.WriteFile(path, []byte(`{"registry":"example.org","username":"foo","password":"bar"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := authConfig(dst, path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dst, "config.json"))
+	if err != nil || string(b) != `{"currentContext":"remote","auths":{"example.org":{"auth":"Zm9vOmJhcg=="}}}` {
+		t.Fatal("invalid temporary credential configuration")
+	}
+}
