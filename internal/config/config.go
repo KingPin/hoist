@@ -1,0 +1,243 @@
+// Package config reads declarative hoist.conf assignments without invoking a shell.
+package config
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Options map[string]string
+
+func True(v string) bool {
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+func (o Options) Seconds(k string) time.Duration {
+	n, _ := strconv.Atoi(o[k])
+	return time.Duration(n) * time.Second
+}
+
+func defaults() Options {
+	o := Options{"PARALLEL": "1", "CACHE_LOCATION": "/tmp", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "true", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
+	for _, k := range strings.Fields("LOG_FILE TAG VERBOSE MAINTENANCE_WINDOW HOIST_HOSTNAME HEALTHCHECKS_PING_URL WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
+		o[k] = ""
+	}
+	for _, k := range strings.Fields("DISCORD_WEBHOOK SLACK_WEBHOOK GENERIC_WEBHOOK TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID GOTIFY_URL NTFY_URL NTFY_TOKEN TEAMS_WEBHOOK MATRIX_HOMESERVER MATRIX_ROOM_ID MATRIX_TOKEN") {
+		o["GLOBAL_"+k] = ""
+	}
+	for _, k := range strings.Fields("DOCKER_BINARY CURL_TIMEOUT UPDATE_CHECK UPDATE_CHECK_CACHE_TTL") {
+		if v := os.Getenv(k); v != "" {
+			o[k] = v
+		}
+	}
+	return o
+}
+
+func Parse(args []string, executable string) (Options, error) {
+	flags := Options{}
+	for i := 0; i < len(args); i++ {
+		arg, v, eq := strings.Cut(args[i], "=")
+		switch arg {
+		case "--status":
+			arg = "--list"
+		case "-?", "-h":
+			arg = "--help"
+		}
+		switch arg {
+		case "--help", "--version", "--verbose", "--dry-run", "--list", "--force", "--update", "--force-update-check", "--check-config":
+			if eq {
+				return nil, fmt.Errorf("%s takes no value", arg)
+			}
+			v = "true"
+		case "--cron":
+			if eq {
+				return nil, errors.New("use --cron <action>")
+			}
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				v = args[i]
+				if v == "" {
+					return nil, errors.New("empty action")
+				}
+			}
+		case "--config", "--parallel", "--tag", "--only", "--exclude", "--schedule", "--user", "--scope", "--backend", "--docker-host":
+			if !eq && i+1 < len(args) {
+				i++
+				v = args[i]
+			}
+			if v == "" || strings.HasPrefix(v, "--") || strings.ContainsAny(v, "\r\n") {
+				return nil, fmt.Errorf("%s requires a value", arg)
+			}
+		default:
+			return nil, errors.New("unexpected argument (see --help)")
+		}
+		flags[strings.ToUpper(strings.ReplaceAll(arg[2:], "-", "_"))] = v
+	}
+	if flags["HELP"] != "" || flags["VERSION"] != "" {
+		return flags, nil
+	}
+	modes := 0
+	for _, k := range []string{"CRON", "LIST", "UPDATE", "CHECK_CONFIG"} {
+		if _, set := flags[k]; set {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return nil, errors.New("conflicting modes")
+	}
+	o := defaults()
+	path := flags["CONFIG"]
+	if path == "" {
+		if explicit, ok := os.LookupEnv("HOIST_CONFIG"); ok {
+			if explicit == "" {
+				return nil, errors.New("empty HOIST_CONFIG")
+			}
+			path = explicit
+		} else {
+			for _, p := range []string{filepath.Join(filepath.Dir(executable), "hoist.conf"), "/etc/hoist/hoist.conf"} {
+				if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+					path = p
+					break
+				}
+			}
+		}
+	}
+	if path != "" {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		if err = o.load(abs); err != nil {
+			return nil, err
+		}
+		flags["CONFIG"] = abs
+	}
+	for k, v := range flags {
+		o[k] = v
+	}
+	if o["DRY_RUN"] == "true" {
+		o["VERBOSE"] = "true"
+	}
+	if o["CACHE_LOCATION"] == "/tmp" {
+		o["CACHE_LOCATION"] = fmt.Sprintf("/tmp/hoist-%d", os.Geteuid())
+	}
+	return o, o.validate()
+}
+
+func (o Options) load(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for n := 1; scanner.Scan(); n++ {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, raw, eq := strings.Cut(line, "=")
+		_, known := o[key]
+		v, ok := value(raw)
+		if !eq || !known || !ok {
+			return fmt.Errorf("%s line %d: unsupported assignment or shell expression", path, n)
+		}
+		o[key] = v
+	}
+	return scanner.Err()
+}
+
+var variable = regexp.MustCompile(`^\$(?:\{([a-zA-Z_][a-zA-Z_0-9]*)\}|([a-zA-Z_][a-zA-Z_0-9]*))`)
+
+func value(s string) (string, bool) {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == quote && quote != 0:
+			quote = 0
+		case quote == '\'':
+			b.WriteByte(c)
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		case quote == 0 && (c == ' ' || c == '\t'):
+			rest := strings.TrimSpace(s[i:])
+			return b.String(), rest == "" || strings.HasPrefix(rest, "#")
+		case c == '\\':
+			i++
+			if i >= len(s) {
+				return "", false
+			}
+			b.WriteByte(s[i])
+		case c == '$':
+			match := variable.FindStringSubmatch(s[i:])
+			if match == nil {
+				return "", false
+			}
+			v, ok := os.LookupEnv(match[1] + match[2])
+			if !ok {
+				return "", false
+			}
+			b.WriteString(v)
+			i += len(match[0]) - 1
+		case c == '`' || c == 0 || quote == 0 && strings.ContainsRune(";&|()<>", rune(c)):
+			return "", false
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), quote == 0
+}
+
+func (o Options) validate() error {
+	for _, k := range strings.Fields("PARALLEL CURL_TIMEOUT UPDATE_CHECK_CACHE_TTL HEALTHCHECK_TIMEOUT HEALTHCHECK_INTERVAL OPERATION_TIMEOUT") {
+		n, err := strconv.ParseUint(o[k], 10, 31)
+		if err != nil || n == 0 && k != "PARALLEL" && k != "UPDATE_CHECK_CACHE_TTL" {
+			return fmt.Errorf("invalid %s", k)
+		}
+	}
+	for _, k := range strings.Fields("VERBOSE PRUNE_IMAGES SUMMARY_LIST_NAMES WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
+		if !True(o[k]) && !slices.Contains([]string{"", "0", "no", "off", "false"}, strings.ToLower(o[k])) {
+			return fmt.Errorf("invalid %s", k)
+		}
+		o[k] = strconv.FormatBool(True(o[k]))
+	}
+	for k, v := range o {
+		if v != "" && (strings.HasSuffix(k, "_WEBHOOK") || strings.HasSuffix(k, "_URL") || k == "GLOBAL_MATRIX_HOMESERVER") {
+			u, err := url.Parse(v)
+			if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" {
+				return fmt.Errorf("invalid %s URL", k)
+			}
+		}
+	}
+	if !slices.Contains([]string{"off", "notify", "update"}, o["UPDATE_CHECK"]) {
+		return errors.New("invalid UPDATE_CHECK")
+	}
+	if w := o["MAINTENANCE_WINDOW"]; w != "" {
+		if len(w) != 11 || w[5] != '-' {
+			return errors.New("expected HH:MM-HH:MM")
+		}
+		for _, s := range []string{w[:5], w[6:]} {
+			if _, err := time.Parse("15:04", s); err != nil {
+				return errors.New("invalid maintenance window")
+			}
+		}
+	}
+	if !filepath.IsAbs(o["CACHE_LOCATION"]) || o["DOCKER_BINARY"] == "" {
+		return errors.New("require absolute CACHE_LOCATION and nonempty DOCKER_BINARY")
+	}
+	return nil
+}
