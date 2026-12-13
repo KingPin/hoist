@@ -49,7 +49,8 @@ _write_image() {
 
 # Read the tokens process_container wrote for a container.
 _tokens_for() {
-    cat "${CACHE_LOCATION}/hoist-${1}.run-result" 2>/dev/null
+    local key; _container_cache_key key "$1"
+    cat "${CACHE_LOCATION}/hoist-${key}.run-result" 2>/dev/null
 }
 
 @test "process_container: a container with no hoist labels is skipped" {
