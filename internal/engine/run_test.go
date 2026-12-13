@@ -104,3 +104,22 @@ func TestInterruptedHook(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestKilledHookAndStoppedService(t *testing.T) {
+	f, o := fixture(t)
+	hook := filepath.Join(o["CACHE_LOCATION"], "hook")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nkill -KILL $$\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.services[0].Labels["com.sumguy.hoist.script.update"] = hook
+	if _, err := Run(context.Background(), f, o); err == nil {
+		t.Fatal("expected hook failure")
+	}
+	if _, err := Run(context.Background(), f, o); err == nil || f.starts.Load() != 1 {
+		t.Error("repeated interrupted hook", err)
+	}
+	f.services = f.services[1:]
+	if _, err := Run(context.Background(), f, o); err == nil || f.deploys.Load() != 0 {
+		t.Error("missing stopped service did not block update", err)
+	}
+}

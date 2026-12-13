@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,8 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		}
 		hookCtx, cancel := context.WithTimeout(ctx, o.Seconds("OPERATION_TIMEOUT"))
 		_, err := docker.Run(hookCtx, "", r.Event().Env(), hook...)
-		interrupted := hookCtx.Err() != nil
+		var exit *exec.ExitError
+		interrupted := hookCtx.Err() != nil || (errors.As(err, &exit) && exit.ExitCode() == -1)
 		cancel()
 		if err != nil {
 			if interrupted {
@@ -96,7 +98,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	if rollback == "" {
 		rollback = o["ROLLBACK_DEFAULT"]
 	}
-	if !config.True(rollback) || ctx.Err() != nil {
+	if !config.True(rollback) || ctx.Err() != nil || errors.Is(err, docker.ErrDrift) {
 		return
 	}
 	if err = mark("rollback"); err == nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -78,4 +79,32 @@ func Save(dir, key string, r Record) error {
 		return err
 	}
 	return os.Rename(f.Name(), dst)
+}
+
+// Pending checks the entire cache because a stopped service is absent from docker ps.
+func Pending(dir string) (map[string]Record, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Record{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "service-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		key := strings.TrimSuffix(strings.TrimPrefix(name, "service-"), ".json")
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("refusing recovery symlink %s", name)
+		}
+		rec, err := Load(dir, key)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if rec.Phase != "known_bad" {
+			return nil, fmt.Errorf("interrupted %s, verify all replicas and hooks before clearing %s", rec.Phase, name)
+		}
+		out[key] = rec
+	}
+	return out, nil
 }

@@ -123,19 +123,16 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 		projects[p.Service.Project] = new(sync.Mutex)
 	}
 	limit, _ := strconv.Atoi(o["PARALLEL"])
-	dir := o["CACHE_LOCATION"]
+	records, err := state.Pending(o["CACHE_LOCATION"])
+	if err != nil {
+		return nil, err
+	}
 	batches(rows, limit, func(r *Result) string { return r.Service.Project }, func(batch []*Result) {
 		for _, r := range batch {
 			if r.Status != "" {
 				continue
 			}
-			rec, err := state.Load(dir, r.Key)
-			if err == nil && rec.Phase != "" && rec.Phase != "known_bad" {
-				err = fmt.Errorf("interrupted %s, verify service before clearing service-%s.json", rec.Phase, r.Key)
-			}
-			if err == nil {
-				err = validate(r)
-			}
+			err := validate(r)
 			if err == nil {
 				err = c.Preflight(ctx, &r.Service)
 			}
@@ -171,10 +168,8 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 				continue
 			}
 			r.Candidate = v.image
-			rec, err := state.Load(dir, r.Key)
+			rec := records[r.Key]
 			switch {
-			case err != nil:
-				r.fail(err)
 			case r.Candidate.ID == r.Service.Current.ID:
 				r.Status = "no_change"
 			case !semver.Satisfies(r.Labels["constraint"], r.Candidate.Version):
