@@ -103,6 +103,7 @@ func (c Client) Discover(ctx context.Context) ([]Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	slices.SortFunc(rows, func(a, b inspection) int { return strings.Compare(a.Name, b.Name) })
 	var out []Service
 	seen := map[[3]string]int{}
 	for _, r := range rows {
@@ -122,6 +123,5 @@ func (c Client) Discover(ctx context.Context) ([]Service, error) {
 		}
 		dst.Replicas = append(dst.Replicas, Container{Name: strings.TrimPrefix(r.Name, "/"), ID: r.ID})
 	}
-	slices.SortFunc(out, func(a, b Service) int { return strings.Compare(a.Replicas[0].Name, b.Replicas[0].Name) })
 	return out, nil
 }

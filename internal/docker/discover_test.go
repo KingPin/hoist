@@ -25,14 +25,14 @@ ps) printf 'aaa\nbbb\nccc\nddd\n';;
 inspect)
 [ "$#" = 5 ]
 echo '[
-{"Id":"aaa","Name":"/web-1","Image":"old","Config":{"Image":"web","Labels":{"com.docker.compose.service":"web","com.docker.compose.project":"x","com.docker.compose.project.working_dir":"/work","com.docker.compose.project.config_files":"/first,/second","com.sumguy.hoist.update":"true"}}},
+{"Id":"aaa","Name":"/web-4","Image":"old","Config":{"Image":"web","Labels":{"com.docker.compose.service":"web","com.docker.compose.project":"x","com.docker.compose.project.working_dir":"/work","com.docker.compose.project.config_files":"/first,/second","com.sumguy.hoist.update":"true"}}},
 {"Id":"bbb","Name":"/web-2","Image":"old","Config":{"Image":"web","Labels":{"com.docker.compose.service":"web","com.docker.compose.project":"x","com.docker.compose.project.working_dir":"/work","com.docker.compose.project.config_files":"/first,/second","com.sumguy.hoist.update":"false"}}},
 {"Id":"ccc","Name":"/web-3","Image":"old","Config":{"Image":"web","Labels":{"com.docker.compose.service":"web","com.docker.compose.project":"y","com.docker.compose.project.working_dir":"/work","com.docker.compose.project.config_files":"/first,/second"}}},
 {"Id":"ddd","Name":"/standalone","Image":"old","Config":{"Image":"app"}}]';;
 *) exit 1;;
 esac`)
 	got, err := c.Discover(context.Background())
-	if err != nil || len(got) != 3 || got[1].Invalid == "" || len(got[1].Replicas) != 2 || got[2].Project != "y" || got[2].Files[1] != "/second" || got[0].Replicas[0].Name != "standalone" {
+	if err != nil || len(got) != 3 || got[1].Invalid == "" || len(got[1].Replicas) != 2 || got[1].Replicas[0].Name != "web-2" || got[2].Project != "y" || got[2].Files[1] != "/second" || got[0].Replicas[0].Name != "standalone" {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
