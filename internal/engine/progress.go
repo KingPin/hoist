@@ -16,7 +16,7 @@ func (r *Result) begin(stage string) func() {
 		r.progress(e)
 	}
 	return func() {
-		e.Elapsed = time.Since(start)
+		e.Elapsed = max(time.Nanosecond, time.Since(start))
 		r.Duration += e.Elapsed
 		if r.progress != nil {
 			r.progress(e)

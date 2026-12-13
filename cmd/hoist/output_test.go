@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReport(t *testing.T) {
@@ -34,5 +36,27 @@ func TestPreviewReportsIncompleteSelection(t *testing.T) {
 	u := output{cfg: config.Runtime{Mode: "list"}}
 	if err := u.report([]serviceView{describe(engine.Result{PlanEntry: p}, true)}, 0, p.Err); err == nil {
 		t.Fatal("ambiguous service omitted from errors")
+	}
+}
+
+func TestInteractiveProgress(t *testing.T) {
+	var b bytes.Buffer
+	u := output{terminal: &b, start: time.Now(), cfg: config.Runtime{Mode: "check"}}
+	for _, d := range []time.Duration{0, 0, time.Second, time.Second} {
+		u.progress(engine.Progress{Stage: "check", Elapsed: d})
+	}
+	if !strings.Contains(b.String(), "Checking registry · 2 operations active") || !strings.HasSuffix(b.String(), "\r\033[K") {
+		t.Fatal(b.String())
+	}
+	for _, mode := range []config.Runtime{{JSON: true}, {Quiet: true}} {
+		b.Reset()
+		u.cfg = mode
+		u.progress(engine.Progress{Stage: "check"})
+		if b.Len() != 0 {
+			t.Fatal("progress leaked")
+		}
+	}
+	if elapsed(2462*time.Millisecond) != "2.46s" || elapsed(time.Millisecond) != "1ms" {
+		t.Fatal("duration precision")
 	}
 }

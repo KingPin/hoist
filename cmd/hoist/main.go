@@ -98,6 +98,9 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 	info, _ := os.Stdout.Stat()
 	_, disabled := os.LookupEnv("NO_COLOR")
 	u := &output{cfg: cfg, start: time.Now(), color: !cfg.NoColor && !disabled && info != nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"}
+	if u.color {
+		u.terminal = os.Stdout
+	}
 	log.SetOutput(u)
 	defer log.SetOutput(os.Stderr)
 	switch cfg.Mode {
