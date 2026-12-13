@@ -47,6 +47,7 @@ func (r Result) Event() notify.Event {
 	e := notify.Event{Key: r.Key, Labels: r.Labels, Container: r.Selected[0], Image: s.Image, Service: s.Name, WorkDir: s.WorkDir,
 		OldID: s.Current.ID, OldVersion: s.Current.Version, OldRevision: s.Current.Revision,
 		NewID: r.Candidate.ID, NewVersion: r.Candidate.Version, NewRevision: r.Candidate.Revision}
+	e.Failure = r.notificationReason()
 	e.Project = s.Project
 	e.Replicas = len(s.Replicas)
 	e.Duration = r.Duration
