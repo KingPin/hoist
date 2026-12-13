@@ -33,7 +33,7 @@ func defaults() Options {
 	o := Options{
 		"KEEP_PREVIOUS_IMAGES": "2", "IMAGE_RETENTION_DAYS": "7", "BLOCK_UNHEALTHY": "true", "HEALTHCHECK_STABILIZE": "0s", "MIN_AGE": "0s", "COOLDOWN": "0s",
 		"NOTIFY_FAILURES_ONLY": "false", "NOTIFY_RECOVERY": "false", "NOTIFY_COOLDOWN": "0s", "NOTIFY_POLICIES": "", "METRICS_FILE": "", "LOG_FORMAT": "text", "LOG_LEVEL": "info",
-		"PARALLEL": "1", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
+		"PULL_PARALLEL": "0", "DEPLOY_PARALLEL": "0", "PARALLEL": "1", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
 	for _, k := range strings.Fields("LOG_FILE TAG VERBOSE MAINTENANCE_WINDOW HOIST_HOSTNAME HEALTHCHECKS_PING_URL WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
 		o[k] = ""
 	}
@@ -230,9 +230,9 @@ func value(s string) (string, bool) {
 }
 
 func (o Options) validate() error {
-	for _, k := range strings.Fields("PARALLEL CURL_TIMEOUT UPDATE_CHECK_CACHE_TTL HEALTHCHECK_TIMEOUT HEALTHCHECK_INTERVAL OPERATION_TIMEOUT") {
+	for _, k := range strings.Fields("PULL_PARALLEL DEPLOY_PARALLEL PARALLEL CURL_TIMEOUT UPDATE_CHECK_CACHE_TTL HEALTHCHECK_TIMEOUT HEALTHCHECK_INTERVAL OPERATION_TIMEOUT") {
 		n, err := strconv.ParseUint(o[k], 10, 31)
-		if err != nil || n == 0 && k != "PARALLEL" && k != "UPDATE_CHECK_CACHE_TTL" {
+		if err != nil || n == 0 && k != "PULL_PARALLEL" && k != "DEPLOY_PARALLEL" && k != "PARALLEL" && k != "UPDATE_CHECK_CACHE_TTL" {
 			return fmt.Errorf("invalid %s", k)
 		}
 	}

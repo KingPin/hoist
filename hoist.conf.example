@@ -8,6 +8,9 @@
 
 # Maximum concurrent workers (default 1, values 0 and 1 run serially).
 # PARALLEL=4
+# Optional phase limits. Zero inherits PARALLEL, which also caps total workers.
+# PULL_PARALLEL=0
+# DEPLOY_PARALLEL=0
 
 # Directory for lock, recovery and notification state. The running user must
 # own it with mode 0700. Go RC3 defaults to /var/lib/hoist for root, otherwise
