@@ -156,3 +156,13 @@ setup() {
     [ "$status" = 0 ]
     [[ "$output" == *preflight* && "$output" == *"Phase times"* ]]
 }
+
+@test "doctor flags implicit rollback once and respects an explicit opt-out" {
+    run "$HOIST_BIN" --doctor --json
+    [ "$status" = 0 ]
+    jq -e 'any(.[]; .check=="rollback" and .status=="warning")' <<< "$output"
+    printf 'ROLLBACK_DEFAULT=false\n' >> "$HOIST_CONFIG"
+    run "$HOIST_BIN" --doctor --json
+    [ "$status" = 0 ]
+    jq -e 'all(.[]; .check!="rollback") and any(.[]; .check=="demo/web" and .status=="ok" and .service.auto_rollback=="disabled")' <<< "$output"
+}
