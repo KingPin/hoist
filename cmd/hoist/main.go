@@ -46,7 +46,7 @@ const usage = `hoist — update or notify about Compose services selected by lab
   --only A,B            Include named containers
   --exclude A,B         Exclude named containers (wins over --only)
   --parallel N          Limit concurrent workers (0 or 1 runs serially)
-  --verbose             Include skipped services
+  --verbose             Show timings, lookup methods and slow operations
   --update [--force]    Install a verified Hoist release
   --force-update-check  Ignore the release cache this run
   --cron [install|remove|print|status]
@@ -237,7 +237,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			runErr = client.Prune(ctx)
 		}
 		if cfg.MetricsFile != "" {
-			runErr = errors.Join(runErr, metrics(cfg.MetricsFile, views, runErr == nil, time.Since(u.start)))
+			runErr = errors.Join(runErr, u.metrics(cfg.MetricsFile, views, runErr == nil, time.Since(u.start)))
 		}
 		suffix := ""
 		if runErr != nil {

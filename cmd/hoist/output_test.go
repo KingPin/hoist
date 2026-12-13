@@ -22,11 +22,12 @@ func TestReport(t *testing.T) {
 		t.Fatal(string(b))
 	}
 	path := filepath.Join(t.TempDir(), "metrics.prom")
-	if err := metrics(path, []serviceView{line}, true, 1); err != nil {
+	u := output{containers: 3, discovered: 2}
+	if err := u.metrics(path, []serviceView{line}, true, 1); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "hoist_containers_discovered 2\n") {
+	if !strings.Contains(string(data), "hoist_containers_discovered 3\n") || !strings.Contains(string(data), "hoist_services_checked 0\n") {
 		t.Fatal(string(data))
 	}
 }

@@ -178,3 +178,19 @@ setup() {
     [ "$status" = 1 ]
     [[ "$stderr" == *"docker ps"* ]]
 }
+
+@test "RC6 separates registry work from discovery, filtering and policy" {
+    run "$HOIST_BIN" --check
+    [ "$status" = 0 ]
+    [[ "$output" == *"1 discovered · 1 selected · 1 checked"* && "$output" == *"1 available"* ]]
+    DECISION=false run "$HOIST_BIN" --check --verbose
+    [ "$status" = 0 ]
+    [[ "$output" == *"1 discovered · 0 selected · 0 checked"* && "$output" == *"1 disabled"* && "$output" != *"Neither update"* ]]
+    DECISION=false run "$HOIST_BIN" --explain
+    [[ "$output" == *"Neither update nor notify enabled"* ]]
+    PREFLIGHT=local run "$HOIST_BIN" --check
+    [[ "$output" == *"1 discovered · 1 selected · 0 checked"* && "$output" == *"1 local build"* ]]
+    run "$HOIST_BIN" --check --exclude web --json
+    jq -e '.services == [] and .summary == {discovered:1, filtered:1, selected:0, checked:0, disabled:0, local_build:0}' <<< "$output"
+    [ ! -e "$HOME/cache" ]
+}
