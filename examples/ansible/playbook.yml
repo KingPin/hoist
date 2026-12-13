@@ -1,7 +1,7 @@
 ---
 # Hoist deployment playbook.
 #
-# Installs hoist.sh from a GitHub release, drops a managed config under
+# Installs the Go executable from a GitHub release, drops a managed config under
 # /etc/hoist/, creates the cache directory, and (optionally) installs a
 # scheduled run via `hoist --cron install`.
 #
@@ -9,7 +9,7 @@
 #   ansible-playbook -i inventory.example.ini playbook.yml --become
 #
 # Override variables on the command line or in your inventory:
-#   ansible-playbook ... -e hoist_version=v1.3.0 -e hoist_schedule=hourly
+#   ansible-playbook ... -e hoist_version=v2.0.0-rc.1 -e hoist_schedule=hourly
 #
 # See README.md in this directory for the full variable reference.
 
@@ -19,7 +19,7 @@
 
   vars:
     # ---- Required-ish (have sensible defaults) ----
-    hoist_version: "latest"            # e.g. "v1.3.0" to pin; "latest" tracks the newest release
+    hoist_version: "v2.0.0-rc.1"
     hoist_install_dir: "/usr/local/bin"
     hoist_config_dir: "/etc/hoist"
     hoist_cache_dir: "/var/cache/hoist"
@@ -41,39 +41,34 @@
 
     # ---- Release URL (rarely changed) ----
     _hoist_release_base: "https://github.com/KingPin/hoist/releases"
-    _hoist_url: >-
-      {{ (_hoist_release_base ~ '/latest/download/hoist.sh')
-         if hoist_version == 'latest'
-         else (_hoist_release_base ~ '/download/' ~ hoist_version ~ '/hoist.sh') }}
+    _hoist_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    _hoist_url: "{{ _hoist_release_base }}/download/{{ hoist_version }}/hoist-linux-{{ _hoist_arch }}"
 
-    # Optional: pin a SHA256 for the binary. Format: "sha256:<hex>".
-    # When unset, get_url skips checksum verification — fine for tracking
-    # latest, recommended to set when pinning a version. Grab the hash from:
-    #   https://github.com/KingPin/hoist/releases/download/<tag>/hoist.sh.sha256
+    # Override the release checksum with a trusted local pin if desired.
     # hoist_sha256: "sha256:<64-hex-chars>"
 
   pre_tasks:
-    - name: Validate backend value
+    - name: Validate platform, release and schedule backend
       ansible.builtin.assert:
         that:
+          - ansible_facts['system'] == 'Linux'
+          - ansible_facts['architecture'] in ['x86_64', 'aarch64']
+          - hoist_version is match('^v2[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?$')
           - hoist_backend in ['systemd', 'cron']
-        fail_msg: "hoist_backend must be 'systemd' or 'cron' (got '{{ hoist_backend }}')"
-
-    - name: Ensure required runtime tools are installed
-      ansible.builtin.package:
-        name:
-          - jq
-          - curl
-        state: present
 
   tasks:
+    - name: Ensure install directory exists
+      ansible.builtin.file:
+        path: "{{ hoist_install_dir }}"
+        state: directory
+
     - name: Install hoist binary from GitHub release
       ansible.builtin.get_url:
         url: "{{ _hoist_url }}"
         dest: "{{ hoist_install_dir }}/hoist"
         mode: "0755"
-        checksum: "{{ hoist_sha256 | default(omit) }}"
-        force: "{{ hoist_version == 'latest' }}"
+        checksum: "{{ hoist_sha256 | default('sha256:' ~ _hoist_url ~ '.sha256') }}"
+        backup: true
 
     - name: Ensure /etc/hoist exists
       ansible.builtin.file:
@@ -85,14 +80,17 @@
       ansible.builtin.template:
         src: hoist.conf.j2
         dest: "{{ hoist_config_dir }}/hoist.conf"
-        mode: "0644"
+        mode: "0600"
+        owner: "{{ hoist_user }}"
+        validate: "{{ hoist_install_dir }}/hoist --check-config --config %s"
+      no_log: true
 
     - name: Ensure cache directory exists
       ansible.builtin.file:
         path: "{{ hoist_cache_dir }}"
         state: directory
         owner: "{{ hoist_user }}"
-        mode: "0755"
+        mode: "0700"
 
     # `hoist --cron install` is safe to re-run (idempotent on disk via the
     # `# Managed by hoist --cron install` marker), but it always rewrites the
@@ -103,6 +101,8 @@
       ansible.builtin.command:
         argv:
           - "{{ hoist_install_dir }}/hoist"
+          - "--config"
+          - "{{ hoist_config_dir }}/hoist.conf"
           - "--cron"
           - "install"
           - "--schedule"
@@ -119,6 +119,8 @@
       ansible.builtin.command:
         argv:
           - "{{ hoist_install_dir }}/hoist"
+          - "--config"
+          - "{{ hoist_config_dir }}/hoist.conf"
           - "--cron"
           - "status"
       register: hoist_cron_status

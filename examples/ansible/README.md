@@ -6,8 +6,8 @@ This is a single self-contained playbook, not a role — copy it into your own A
 
 ## What it does
 
-1. Ensures `jq` and `curl` are installed on the target.
-2. Downloads `hoist.sh` from a GitHub release and installs it to `/usr/local/bin/hoist`.
+1. Checks for Linux on x86_64 or aarch64 and an explicit v2 release tag.
+2. Downloads and checksums the matching Go binary from a GitHub release and installs it to `/usr/local/bin/hoist`.
 3. Renders `/etc/hoist/hoist.conf` from a Jinja2 template (with `UPDATE_CHECK=off` and a non-`/tmp` cache directory).
 4. Creates `/var/cache/hoist`.
 5. Runs `hoist --cron install --schedule … --user … --backend …` to install a cron entry or systemd timer.
@@ -17,7 +17,6 @@ This is a single self-contained playbook, not a role — copy it into your own A
 
 - Ansible 2.12+ on the control node.
 - Targets running Linux (macOS uses `launchd`, which hoist's `--cron` does not manage; see `docs/scheduling.md` in the main repo).
-- Bash 4+ on targets (the Linux distros you'd plausibly run docker on already satisfy this).
 - Docker (with the `compose` subcommand) already installed and running on the targets — hoist is meaningless without it. The playbook does **not** install docker.
 - `become: true` (root) — required to write to `/usr/local/bin`, `/etc/hoist`, `/etc/cron.d`, and `/etc/systemd/system`.
 
@@ -27,14 +26,14 @@ This is a single self-contained playbook, not a role — copy it into your own A
 ansible-playbook -i inventory.example.ini playbook.yml --become
 ```
 
-That installs the latest release, drops a managed config, and sets up a daily systemd timer running as root.
+After the pinned prerelease is available, this installs it, drops a managed config, and sets up a daily systemd timer running as root.
 
 ## Variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `hoist_version` | `latest` | Release tag to install (e.g. `v1.3.0`). `latest` tracks the newest release and re-downloads on every run. |
-| `hoist_sha256` | _(unset)_ | Optional `sha256:<hex>` of `hoist.sh` for `get_url` checksum verification. Strongly recommended when pinning a version. |
+| `hoist_version` | `v2.0.0-rc.1` | Explicit v2 release tag. |
+| `hoist_sha256` | Release checksum URL | Optional trusted `sha256:<hex>` override specific to each host architecture. |
 | `hoist_install_dir` | `/usr/local/bin` | Where the binary lands. |
 | `hoist_config_dir` | `/etc/hoist` | Where `hoist.conf` is rendered. |
 | `hoist_cache_dir` | `/var/cache/hoist` | `CACHE_LOCATION` for notification dedupe. |
@@ -55,19 +54,19 @@ That installs the latest release, drops a managed config, and sets up a daily sy
 Pin both the tag and the checksum to lock the binary fully:
 
 ```yaml
-hoist_version: v1.3.0
-hoist_sha256: "sha256:<copy from hoist.sh.sha256 release asset>"
+hoist_version: v2.0.0-rc.1
+hoist_sha256: "sha256:<copy from hoist-linux-amd64.sha256 release asset>"
 ```
 
 Grab the hash with:
 
 ```bash
-curl -fsSL https://github.com/KingPin/hoist/releases/download/v1.3.0/hoist.sh.sha256 | awk '{print $1}'
+curl -fsSL https://github.com/KingPin/hoist/releases/download/v2.0.0-rc.1/hoist-linux-amd64.sha256 | awk '{print $1}'
 ```
 
 Then prefix it with `sha256:` in your variable.
 
-When `hoist_version` is `latest`, the playbook passes `force: true` to `get_url` so each run re-downloads and replaces the binary if upstream changed. With a pinned tag, `force` is `false` — the file is fetched once and only re-checked against the checksum.
+Use the arm64 checksum on aarch64 targets. The playbook backs up replaced binaries and validates the rendered configuration before writing it with mode 0600. Pause existing schedules before migrating and save the previous configuration for rollback.
 
 ## Removing the schedule
 
