@@ -140,9 +140,6 @@ func Parse(args []string, executable string) (Options, error) {
 	for k, v := range flags {
 		o[k] = v
 	}
-	if o["DRY_RUN"] == "true" {
-		o["VERBOSE"] = "true"
-	}
 	if !cron {
 		if err := o.resolveCache(os.Geteuid()); err != nil {
 			return nil, err

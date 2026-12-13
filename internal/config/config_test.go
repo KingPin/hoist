@@ -22,7 +22,7 @@ func TestParse(t *testing.T) {
 	}
 	os.WriteFile(p, []byte("GLOBAL_GENERIC_WEBHOOK=\"https://test/?token=${SECRET}\" # ok\nTAG=one\nLOG_FILE='a $b'\n"), 0600)
 	o, err := Parse([]string{"--tag=two", "--parallel", "2", "--dry-run"}, "hoist")
-	if err != nil || o["TAG"] != "two" || o["GLOBAL_GENERIC_WEBHOOK"] != "https://test/?token=key" || o["LOG_FILE"] != "a $b" || o["VERBOSE"] != "true" {
+	if err != nil || o["TAG"] != "two" || o["GLOBAL_GENERIC_WEBHOOK"] != "https://test/?token=key" || o["LOG_FILE"] != "a $b" || o.Runtime().Verbose {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"", "--dry-run"}, {"--parallel", "--list"}, {"--tag="}, {"--cron", "install", "--update"}, {"--update", "--list"}, {"--parallel", "-1"}} {

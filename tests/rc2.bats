@@ -147,3 +147,12 @@ setup() {
         jq -e '.services[0].status == "blocked" and (.error | contains("service-stopped.json"))' <<<"$output"
     done
 }
+
+@test "dry-run reports readiness concisely unless verbose is requested" {
+    run "$HOIST_BIN" --dry-run
+    [ "$status" = 0 ]
+    [[ "$output" == *Ready* && "$output" != *preflight* && "$output" != *"Phase times"* ]]
+    run "$HOIST_BIN" --dry-run --verbose
+    [ "$status" = 0 ]
+    [[ "$output" == *preflight* && "$output" == *"Phase times"* ]]
+}
