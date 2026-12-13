@@ -20,7 +20,7 @@ func Test(ctx context.Context, cfg map[string]string, channel string) (int, erro
 			continue
 		}
 		d.Rollup = false
-		if err := send(ctx, cfg, d, []pending{{Event: e, Key: time.Now().UTC().Format(time.RFC3339Nano)}}); err != nil {
+		if err := send(ctx, cfg, d, []pending{{Event: e, Key: time.Now().UTC().Format(time.RFC3339Nano)}}, &discordLimits{}); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
 		} else {
 			count++

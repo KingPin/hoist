@@ -49,3 +49,16 @@ Switching rollup mode in RC4 preserves queued messages when the service, endpoin
 ## Message details
 
 Individual service notifications include project, service, versions, replica count, health, duration and recovery details when available. The generic webhook keeps its existing image fields and adds optional `host`, `project`, `service`, `replicas`, `health`, `duration_ms`, `recovery`, `rollback_available` and `release_url` fields. Consumers should accept additional fields and the new event types `notification_test` and `update_recovered`. Hoist links to the GitHub releases index only when the OCI source matches the GitHub owner and repository of a `ghcr.io/owner/repository` image. It does not infer a release tag from a version string.
+
+## Discord delivery and rate limits
+
+RC4 shares a Discord webhook's pacing across services in the same delivery pass. It honors [Discord retry and reset delays](https://docs.discord.com/developers/topics/rate-limits), including global limits. An HTTP 429 allows two retries. Without a usable delay the retries wait one and two seconds. The entire pass has 30 seconds of waiting time in addition to HTTP request timeouts. If the requested delay exceeds the budget or the retries fail, outstanding events stay queued. No other delivery error triggers an immediate retry.
+
+For larger fleets using one trusted global Discord webhook, these settings combine messages into a summary. Very large summaries include a count of additional events.
+
+```ini
+WEBHOOK_ROLLUP=true
+WEBHOOK_ROLLUP_CHANNELS=discord
+```
+
+`delivered` and `pending` count individual channel events, including those represented in a summary. `notified` counts services with at least one delivery in this pass and no remaining queued events. `rate_limited` includes channels that encountered throttling even when their retries succeeded.
