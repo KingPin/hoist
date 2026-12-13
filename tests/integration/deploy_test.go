@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/internal/engine"
 )
 
 func TestPinnedDeploy(t *testing.T) {
@@ -128,6 +130,19 @@ func TestPinnedDeploy(t *testing.T) {
 	}
 	if lookup(name, "app").Current.ID != original || run("image", "inspect", "-f", "{{.Id}}", tag) != candidate {
 		t.Fatal("rollback changed the shared tag or failed to restore old image")
+	}
+	// A normal run must rediscover the original tracked tag after rollback.
+	restored := lookup(name, "app")
+	names := []string{}
+	for _, replica := range restored.Replicas {
+		names = append(names, replica.Name)
+	}
+	opts := config.Options{"CACHE_LOCATION": t.TempDir(), "ONLY": strings.Join(names, ","), "PARALLEL": "2", "HEALTHCHECK_TIMEOUT": "30", "HEALTHCHECK_INTERVAL": "1"}
+	for _, want := range []string{"updated", "no_change"} {
+		results, err := engine.Run(ctx, client, opts)
+		if err != nil || len(results) != 1 || results[0].Status != want {
+			t.Fatalf("engine after rollback: expected %s, got %+v, %v", want, results, err)
+		}
 	}
 	if lookup(name+"b", "app").Replicas[0].ID != neighbor || lookup(name, "db").Replicas[0].ID != db {
 		t.Fatal("unrelated service recreated")
