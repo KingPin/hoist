@@ -14,9 +14,10 @@ import (
 )
 
 type fake struct {
-	services                      []docker.Service
-	pulls, deploys, starts        atomic.Int32
-	unhealthy, failStop, failPull bool
+	services               []docker.Service
+	pulls, deploys, starts atomic.Int32
+	unhealthy, failPull    bool
+	stopErr                error
 }
 
 func (f *fake) Discover(context.Context) ([]docker.Service, error) { return f.services, nil }
@@ -39,10 +40,7 @@ func (f *fake) WaitHealthy(ctx context.Context, s docker.Service, d time.Duratio
 	return nil
 }
 func (f *fake) Stop(context.Context, docker.Service) error {
-	if f.failStop {
-		return errors.New("stop")
-	}
-	return nil
+	return f.stopErr
 }
 func (f *fake) Start(context.Context, docker.Service) error { f.starts.Add(1); return nil }
 func fixture(t *testing.T) (*fake, config.Options) {
@@ -85,12 +83,12 @@ func TestInterruptedHook(t *testing.T) {
 	hook := filepath.Join(dir, "hook")
 	os.WriteFile(hook, []byte("#!/bin/sh\nexit 42\n"), 0700)
 	f.services[0].Labels["com.sumguy.hoist.script.update"] = hook
-	f.failStop = true
+	f.stopErr = docker.ErrDrift
 	_, err := Run(context.Background(), f, o)
 	if err == nil || f.deploys.Load() != 0 || f.starts.Load() != 0 {
 		t.Fatal(err)
 	}
-	f.failStop = false
+	f.stopErr = nil
 	_, err = Run(context.Background(), f, o)
 	if err == nil || f.deploys.Load() != 0 || f.starts.Load() != 1 {
 		t.Fatal(err)
@@ -102,6 +100,30 @@ func TestInterruptedHook(t *testing.T) {
 	_, err = Run(context.Background(), f, o)
 	if err == nil || f.starts.Load() != 1 || f.deploys.Load() != 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestUnverifiedStopPreservesIntent(t *testing.T) {
+	for _, tc := range []struct {
+		err      error
+		recovery string
+	}{
+		{context.DeadlineExceeded, "stop_unverified"},
+		{errors.New("lost daemon response"), "stop_unverified"},
+		{errors.Join(context.Canceled, docker.ErrRestartFailed), "rollback_failed"},
+	} {
+		f, o := fixture(t)
+		f.stopErr = tc.err
+		f.services[0].Labels["com.sumguy.hoist.script.update"] = "/bin/sh -c true"
+		rows, err := Run(context.Background(), f, o)
+		if !errors.Is(err, tc.err) || rows[0].Recovery != tc.recovery || rows[1].Status != GroupAborted {
+			t.Fatal(rows, err)
+		}
+		f.services = f.services[1:]
+		f.stopErr = nil
+		if _, err = Run(context.Background(), f, o); err == nil || f.deploys.Load() != 0 || f.pulls.Load() != 2 {
+			t.Fatal("absent service with uncertain stop did not block the next run", err)
+		}
 	}
 }
 

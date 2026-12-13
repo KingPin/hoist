@@ -88,7 +88,7 @@ func TestStopFailureRestoresPrefix(t *testing.T) {
 	c := fake(t, `case "$*" in
  "compose "*"config --hash web") echo "web stable";;
  "compose "*"ps --all -q web") echo "aaa bbb ccc";;
- *) echo "$*" >>"$CALLS"; [ "$*" != "stop bbb" ];;
+ *) echo "$*" >>"$CALLS"; [ "$*" != "stop bbb" ] && [ "$*" != "${FAIL_START:-}" ];;
  esac`)
 	s := service(t)
 	s.prepared = true
@@ -99,6 +99,10 @@ func TestStopFailureRestoresPrefix(t *testing.T) {
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "stop aaa\nstop bbb\nstart aaa\n" {
 		t.Fatal(string(got), err)
+	}
+	t.Setenv("FAIL_START", "start aaa")
+	if err := c.Stop(context.Background(), s); !errors.Is(err, ErrRestartFailed) || !strings.Contains(err.Error(), "docker stop") || !strings.Contains(err.Error(), "docker start") {
+		t.Fatal("missing failed restart or original stop error", err)
 	}
 }
 

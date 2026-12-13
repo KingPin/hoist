@@ -69,7 +69,16 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		stopErr := c.Stop(ctx, s)
 		done()
 		if err := stopErr; err != nil {
-			abort(err, false)
+			if errors.Is(err, docker.ErrDrift) {
+				abort(err, false)
+				return
+			}
+			// Docker may have stopped the attempted replica even if the CLI failed.
+			r.fail(err)
+			r.Recovery = "stop_unverified"
+			if errors.Is(err, docker.ErrRestartFailed) {
+				r.Recovery = "rollback_failed"
+			}
 			return
 		}
 		hookCtx, cancel := context.WithTimeout(ctx, o.Seconds("OPERATION_TIMEOUT"))
