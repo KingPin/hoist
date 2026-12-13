@@ -25,7 +25,8 @@
     hoist_cache_dir: "/var/cache/hoist"
 
     # ---- Schedule ----
-    hoist_install_schedule: true       # set false to skip cron/systemd setup
+    hoist_apply: false                # preview only unless explicitly enabled
+    hoist_install_schedule: false     # separate opt-in for unattended runs
     hoist_schedule: "daily"            # preset (30min|hourly|6hourly|daily|weekly) or raw cron / OnCalendar
     hoist_user: "root"                 # user the scheduled run executes as; must be in `docker` group if non-root
     hoist_backend: "systemd"           # "systemd" or "cron". Required when both are installed on the host.
@@ -57,40 +58,90 @@
           - hoist_backend in ['systemd', 'cron']
 
   tasks:
-    - name: Ensure install directory exists
-      ansible.builtin.file:
-        path: "{{ hoist_install_dir }}"
+    - name: Stage candidate away from scheduled paths
+      ansible.builtin.tempfile:
         state: directory
+        prefix: hoist-preview-
+      register: stage
 
-    - name: Install hoist binary from GitHub release
-      ansible.builtin.get_url:
-        url: "{{ _hoist_url }}"
-        dest: "{{ hoist_install_dir }}/hoist"
-        mode: "0755"
-        checksum: "{{ hoist_sha256 | default('sha256:' ~ _hoist_url ~ '.sha256') }}"
-        backup: true
+    - name: Preview before switching versions
+      block:
+        - name: Allow the scheduled user to traverse the staging directory
+          ansible.builtin.file:
+            path: "{{ stage.path }}"
+            mode: "0711"
 
-    - name: Ensure /etc/hoist exists
-      ansible.builtin.file:
-        path: "{{ hoist_config_dir }}"
-        state: directory
-        mode: "0755"
+        - name: Download and verify candidate
+          ansible.builtin.get_url:
+            url: "{{ _hoist_url }}"
+            dest: "{{ stage.path }}/hoist"
+            mode: "0755"
+            checksum: "{{ hoist_sha256 | default('sha256:' ~ _hoist_url ~ '.sha256') }}"
 
-    - name: Render /etc/hoist/hoist.conf
-      ansible.builtin.template:
-        src: hoist.conf.j2
-        dest: "{{ hoist_config_dir }}/hoist.conf"
-        mode: "0600"
-        owner: "{{ hoist_user }}"
-        validate: "{{ hoist_install_dir }}/hoist --check-config --config %s"
-      no_log: true
+        - name: Render and validate candidate config
+          ansible.builtin.template:
+            src: hoist.conf.j2
+            dest: "{{ stage.path }}/hoist.conf"
+            mode: "0600"
+            owner: "{{ hoist_user }}"
+            validate: "{{ stage.path }}/hoist --check-config --config %s"
+          no_log: true
 
-    - name: Ensure cache directory exists
-      ansible.builtin.file:
-        path: "{{ hoist_cache_dir }}"
-        state: directory
-        owner: "{{ hoist_user }}"
-        mode: "0700"
+        - name: Preview eligibility as the scheduled account
+          become_user: "{{ hoist_user }}"
+          ansible.builtin.command:
+            argv:
+              - "{{ stage.path }}/hoist"
+              - "--config"
+              - "{{ stage.path }}/hoist.conf"
+              - "--dry-run"
+          register: preview
+          changed_when: false
+
+        - name: Show candidate preview
+          ansible.builtin.debug:
+            var: preview.stdout_lines
+
+        - name: Apply the reviewed candidate
+          when: hoist_apply | bool
+          block:
+            - name: Ensure install and config directories exist
+              ansible.builtin.file:
+                path: "{{ item }}"
+                state: directory
+              loop:
+                - "{{ hoist_install_dir }}"
+                - "{{ hoist_config_dir }}"
+
+            - name: Ensure private cache directory exists
+              ansible.builtin.file:
+                path: "{{ hoist_cache_dir }}"
+                state: directory
+                owner: "{{ hoist_user }}"
+                mode: "0700"
+
+            - name: Back up and replace managed config
+              ansible.builtin.template:
+                src: hoist.conf.j2
+                dest: "{{ hoist_config_dir }}/hoist.conf"
+                mode: "0600"
+                owner: "{{ hoist_user }}"
+                validate: "{{ stage.path }}/hoist --check-config --config %s"
+                backup: true
+              no_log: true
+
+            - name: Back up and replace existing executable
+              ansible.builtin.copy:
+                remote_src: true
+                src: "{{ stage.path }}/hoist"
+                dest: "{{ hoist_install_dir }}/hoist"
+                mode: "0755"
+                backup: true
+      always:
+        - name: Remove staged files
+          ansible.builtin.file:
+            path: "{{ stage.path }}"
+            state: absent
 
     # `hoist --cron install` is safe to re-run (idempotent on disk via the
     # `# Managed by hoist --cron install` marker), but it always rewrites the
@@ -113,7 +164,7 @@
           - "{{ hoist_backend }}"
       register: hoist_cron
       changed_when: "'Installed' in hoist_cron.stdout"
-      when: hoist_install_schedule | bool
+      when: hoist_apply | bool and hoist_install_schedule | bool
 
     - name: Verify scheduled run is healthy
       ansible.builtin.command:
@@ -126,4 +177,4 @@
       register: hoist_cron_status
       changed_when: false
       failed_when: hoist_cron_status.rc != 0
-      when: hoist_install_schedule | bool
+      when: hoist_apply | bool and hoist_install_schedule | bool

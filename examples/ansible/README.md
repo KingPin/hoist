@@ -7,11 +7,9 @@ This is a single self-contained playbook, not a role — copy it into your own A
 ## What it does
 
 1. Checks for Linux on x86_64 or aarch64 and an explicit v2 release tag.
-2. Downloads and checksums the matching Go binary from a GitHub release and installs it to `/usr/local/bin/hoist`.
-3. Renders `/etc/hoist/hoist.conf` from a Jinja2 template (with `UPDATE_CHECK=off` and a non-`/tmp` cache directory).
-4. Creates `/var/cache/hoist`.
-5. Runs `hoist --cron install --schedule … --user … --backend …` to install a cron entry or systemd timer.
-6. Runs `hoist --cron status` as a smoke test.
+2. Downloads the checksummed candidate into a temporary directory, validates a rendered config and runs a read-only preview as the intended account.
+3. With `hoist_apply=true`, backs up replaced files and installs the reviewed binary and config.
+4. With both `hoist_apply=true` and `hoist_install_schedule=true`, installs a schedule and checks its status.
 
 ## Prerequisites
 
@@ -26,7 +24,13 @@ This is a single self-contained playbook, not a role — copy it into your own A
 ansible-playbook -i inventory.example.ini playbook.yml --become
 ```
 
-After the pinned prerelease is available, this installs it, drops a managed config, and sets up a daily systemd timer running as root.
+After the pinned prerelease is available, the default run shows the preview only. Review its service selection, pause existing schedules and save your old schedule files before applying. An existing timer or cron entry would otherwise run the replacement binary immediately at its next tick.
+
+```bash
+ansible-playbook -i inventory.example.ini playbook.yml --become -e hoist_apply=true
+```
+
+For unattended operation add `-e hoist_install_schedule=true` only after verifying the installed version. To roll back, disable the new schedule, restore both files from the timestamped Ansible backups alongside them, then restore the old schedule.
 
 ## Variables
 
@@ -37,7 +41,8 @@ After the pinned prerelease is available, this installs it, drops a managed conf
 | `hoist_install_dir` | `/usr/local/bin` | Where the binary lands. |
 | `hoist_config_dir` | `/etc/hoist` | Where `hoist.conf` is rendered. |
 | `hoist_cache_dir` | `/var/cache/hoist` | `CACHE_LOCATION` for notification dedupe. |
-| `hoist_install_schedule` | `true` | Set `false` to deploy the binary + config only, without scheduling. |
+| `hoist_apply` | `false` | Set `true` to install after a successful preview. |
+| `hoist_install_schedule` | `false` | Set `true` along with `hoist_apply` to enable unattended runs. |
 | `hoist_schedule` | `daily` | Preset (`30min`, `hourly`, `6hourly`, `daily`, `weekly`) or a raw cron expression / systemd `OnCalendar` string. |
 | `hoist_user` | `root` | User the scheduled run executes as. Non-root must be in the `docker` group. |
 | `hoist_backend` | `systemd` | `systemd` or `cron`. **Required when both schedulers are present** — otherwise hoist refuses to guess in non-interactive mode. |
