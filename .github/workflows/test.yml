@@ -26,7 +26,7 @@ jobs:
       - name: Run CLI compatibility tests against Go
         run: |
           go build -o "$RUNNER_TEMP/hoist" ./cmd/hoist
-          HOIST_BIN="$RUNNER_TEMP/hoist" tests/bats/bin/bats tests/cli.bats tests/install.bats
+          HOIST_BIN="$RUNNER_TEMP/hoist" tests/bats/bin/bats tests/cli.bats tests/install.bats tests/rc2.bats
       - name: Fuzz parsers and label precedence
         run: |
           for pkg in config scheduler semver engine; do
