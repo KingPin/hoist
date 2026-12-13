@@ -81,16 +81,16 @@ func describe(r engine.Result, verbose bool, opts config.Options) serviceView {
 }
 
 type output struct {
-	notifications *notify.Report
-	warnings      []string
-	cfg           config.Runtime
-	start         time.Time
-	file          *slog.Logger
-	color         bool
-	mu            sync.Mutex
-	terminal      io.Writer
-	active        int
-	phases        map[string]*phase
+	notifications     *notify.Report
+	warnings          []string
+	cfg               config.Runtime
+	start             time.Time
+	file              *slog.Logger
+	color, errorColor bool
+	mu                sync.Mutex
+	terminal          io.Writer
+	active            int
+	phases            map[string]*phase
 }
 
 func (u *output) log(level slog.Level, msg string) {
@@ -396,7 +396,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		if v.Status == engine.Skipped && u.cfg.Mode != "explain" {
 			level = slog.LevelDebug
 		}
-		if v.Status == engine.Blocked || v.Reason != "" && u.cfg.Mode != "explain" || v.Recovery != "" {
+		if v.Status == engine.Blocked || v.Reason != "" && u.cfg.Mode != "explain" && v.Status != engine.OutsideWindow || v.Recovery != "" {
 			level = slog.LevelError
 		}
 		if u.cfg.Quiet && level < slog.LevelWarn && v.Status != engine.Updated && v.Status != engine.ManualRollback && v.Status != engine.Available {
@@ -413,7 +413,11 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			text += " · running " + versionOrID(v.Version, v.Current)
 		}
 		msg := clean(label + ": " + text)
-		if u.color {
+		out, useColor := os.Stdout, u.color
+		if level == slog.LevelError {
+			out, useColor = os.Stderr, u.errorColor
+		}
+		if useColor {
 			color := "36"
 			if level == slog.LevelError {
 				color = "31"
@@ -423,7 +427,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			msg = "\033[" + color + "m" + msg + "\033[0m"
 		}
 		if level != slog.LevelDebug || u.cfg.Verbose {
-			fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), msg)
+			fmt.Fprintf(out, "%s %s\n", time.Now().Format("15:04:05"), msg)
 		}
 	}
 	counts["skipped"] += counts["local_build"]

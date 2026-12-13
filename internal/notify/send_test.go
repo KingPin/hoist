@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func serve(t *testing.T, handler http.HandlerFunc) {
@@ -67,34 +69,73 @@ func TestDelivery(t *testing.T) {
 		t.Fatalf("generic %d slack %d", generic, slack)
 	}
 }
-func TestRollup(t *testing.T) {
-	var n int
-	serve(t, func(w http.ResponseWriter, r *http.Request) {
-		n++
-		var data struct {
-			Embeds []struct{ Description string }
-		}
-		if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
-			t.Error(err)
-			return
-		}
-		d := data.Embeds[0].Description
-		if !strings.Contains(d, " more") || len([]rune(d)) > 4096 {
-			t.Errorf("unexpected description size %d", len(d))
-		}
-	})
+func TestRollupPartialRetry(t *testing.T) {
 	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_DISCORD_WEBHOOK": "http://webhook", "WEBHOOK_ROLLUP": "true", "WEBHOOK_ROLLUP_CHANNELS": "discord"}
 	var events []Event
-	for i := 0; i < 80; i++ {
-		events = append(events, Event{Key: string(rune('a' + i)), Container: strings.Repeat("界", 120), Status: "update_success", NewID: "id"})
+	for i := range 80 {
+		name := fmt.Sprintf("test-%03d-%s", i, strings.Repeat("🌍", 120))
+		events = append(events, Event{Key: name, Container: name, Status: "update_success", OldVersion: "v1", NewVersion: "v2", NewID: "sha256:id"})
 	}
-	if err := Deliver(context.Background(), cfg, events); err != nil {
-		t.Fatal(err)
+	var calls, accepted int
+	var sent strings.Builder
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var data struct {
+			Embeds []struct{ Title, Description string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&data); err != nil || len(data.Embeds) != 1 {
+			t.Fatal(err)
+		}
+		embed := data.Embeds[0]
+		body := embed.Description
+		if strings.Contains(body, " more") || strings.Contains(body, "Hoist run summary") || !strings.Contains(body, "Updated") || !strings.Contains(body, "v1") || !strings.Contains(body, "v2") || len(utf16.Encode([]rune(body))) > 4096 || strings.Contains(embed.Title, "Queued") != (calls > 2) {
+			t.Fatal(embed.Title, len(body))
+		}
+		if calls == 2 {
+			w.WriteHeader(503)
+			return
+		}
+		accepted += strings.Count(body, "test-")
+		sent.WriteString(body)
+	})
+	ctx := context.Background()
+	result, err := DeliverReport(ctx, cfg, events)
+	if err == nil || calls != 2 || result.Failed == 0 || result.Delivered != accepted || result.Pending != len(events)-accepted || result.Pending <= result.Failed {
+		t.Fatal(result, err, calls)
 	}
-	if n != 1 {
-		t.Fatal(n)
+	q, err := Pending(cfg["CACHE_LOCATION"])
+	if err != nil || len(q) != result.Pending || q[0].Container != events[accepted].Container {
+		t.Fatal(len(q), err)
+	}
+	result, err = RetryReport(ctx, cfg, events)
+	if err != nil || result.Pending != 0 || accepted != len(events) {
+		t.Fatal(result, err, accepted)
+	}
+	for _, e := range events {
+		if strings.Count(sent.String(), e.Container) != 1 {
+			t.Fatal("omitted or repeated event", e.Container)
+		}
 	}
 }
+
+func TestDiscordRollupLegacyEvents(t *testing.T) {
+	batch := []pending{{queued: true, Event: Event{Container: "app", Status: "update_failure", OldID: "sha256:aaa"}}, {Event: Event{Container: "worker", Status: "update_success", NewID: "sha256:bbb"}}, {Event: Event{Container: "web", Status: "update_blocked", Failure: "Compose image mismatch"}}, {Event: Event{Container: "app", Status: "update_failure", Failure: "Health check failed"}}}
+	pages := discordPages(batch)
+	if len(pages) != 2 || len(pages[0]) != 1 || len(pages[1]) != 3 {
+		t.Fatal(pages)
+	}
+	old, _ := discordSummary(pages[0])
+	if strings.Contains(old, "→") || !strings.Contains(old, "aaa") {
+		t.Fatal(old)
+	}
+	body, color := discordSummary(pages[1])
+	for _, want := range []string{"Updated (1)", "Failed (1)", "Blocked (1)", "Compose image mismatch", "Health check failed", "bbb"} {
+		if !strings.Contains(body, want) || color != 15158332 {
+			t.Fatal(body, color)
+		}
+	}
+}
+
 func TestPing(t *testing.T) {
 	serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -141,5 +182,23 @@ func TestChannels(t *testing.T) {
 	}
 	if len(seen) != 5 {
 		t.Fatal(seen)
+	}
+}
+
+func TestDiscordQueuedIncidentOrder(t *testing.T) {
+	batch := []pending{
+		{queued: true, Event: Event{Container: "web", Status: "update_failure", Failure: "Unhealthy", Recovery: "rolled_back"}},
+		{queued: true, Event: Event{Container: "web", Status: "update_recovered"}},
+		{queued: true, Event: Event{Container: "web", Status: "update_failure", Failure: "Unhealthy", Recovery: "rollback_failed"}},
+	}
+	pages := discordPages(batch)
+	if len(pages) != 3 {
+		t.Fatal(pages)
+	}
+	for i, want := range []string{"rolled back", "Recovered", "rollback failed"} {
+		body, _ := discordSummary(pages[i])
+		if !strings.Contains(body, want) {
+			t.Fatal(body)
+		}
 	}
 }

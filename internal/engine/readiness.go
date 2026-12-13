@@ -13,13 +13,22 @@ type preflightClient interface {
 
 func (p *PlanEntry) block(err error) { p.Status = Blocked; p.Err = err }
 
-func (r *Result) preflight(ctx context.Context, c preflightClient, mode string) {
+func batchPreflight(c preflightClient) func(context.Context, *docker.Service) error {
+	if b, ok := c.(interface {
+		PreflightBatch() func(context.Context, *docker.Service) error
+	}); ok {
+		return b.PreflightBatch()
+	}
+	return c.Preflight
+}
+
+func (r *Result) preflight(ctx context.Context, check func(context.Context, *docker.Service) error, mode string) {
 	if err := validate(r, mode == "rollback"); err != nil {
 		r.block(err)
 		return
 	}
 	done := r.begin("preflight")
-	err := c.Preflight(ctx, &r.Service)
+	err := check(ctx, &r.Service)
 	done()
 	if errors.Is(err, docker.ErrLocalBuild) && mode != "rollback" && mode != "retry" {
 		r.Status = LocalBuild
@@ -39,9 +48,10 @@ func Readiness(ctx context.Context, c preflightClient, plan []PlanEntry, limit i
 		}
 	}
 	batches(rows, limit, func(r *Result) string { return r.Service.Project }, func(batch []*Result) {
+		preflight := batchPreflight(c)
 		for _, r := range batch {
 			if r.Status == "" {
-				r.preflight(ctx, c, "")
+				r.preflight(ctx, preflight, "")
 			}
 		}
 	})

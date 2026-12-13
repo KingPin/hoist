@@ -140,9 +140,6 @@ func Parse(args []string, executable string) (Options, error) {
 	for k, v := range flags {
 		o[k] = v
 	}
-	if o["DRY_RUN"] == "true" {
-		o["VERBOSE"] = "true"
-	}
 	if !cron {
 		if err := o.resolveCache(os.Geteuid()); err != nil {
 			return nil, err
@@ -237,6 +234,10 @@ func (o Options) validate() error {
 		}
 	}
 	for _, k := range strings.Fields("BLOCK_UNHEALTHY NOTIFY_FAILURES_ONLY NOTIFY_RECOVERY VERBOSE PRUNE_IMAGES SUMMARY_LIST_NAMES WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
+		// Doctor distinguishes the implicit rollback policy from an explicit opt-out.
+		if k == "ROLLBACK_DEFAULT" && o[k] == "" {
+			continue
+		}
 		if !True(o[k]) && !slices.Contains([]string{"", "0", "no", "off", "false"}, strings.ToLower(o[k])) {
 			return fmt.Errorf("invalid %s", k)
 		}

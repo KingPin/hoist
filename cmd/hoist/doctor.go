@@ -148,7 +148,7 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		add("discovery", "error", err.Error())
 		return findings, result
 	}
-	total, managed := 0, 0
+	total, managed, implicitRollback := 0, 0, 0
 	for _, s := range services {
 		total += len(s.Replicas)
 	}
@@ -223,9 +223,16 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 			row.Rollback = "enabled"
 			if !config.True(rollback) {
 				row.Rollback = "disabled"
+				switch strings.ToLower(rollback) {
+				case "":
+					implicitRollback++
+				case "false", "off", "0", "no":
+				default:
+					notes = append(notes, "invalid rollback label")
+				}
 			}
 		}
-		if status == "ok" && (missing > 0 || row.Rollback == "disabled" || len(notes) > 0) {
+		if status == "ok" && (missing > 0 || len(notes) > 0) {
 			status = "warning"
 		}
 		detail := fmt.Sprintf("Compose preflight %s, %s, automatic rollback %s", row.Preflight, row.Health, row.Rollback)
@@ -235,6 +242,9 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		}
 		add(target, status, detail)
 		findings[len(findings)-1].Service = &row
+	}
+	if implicitRollback > 0 {
+		add("rollback", "warning", "automatic rollback defaults to disabled for "+count(implicitRollback, "service"))
 	}
 	add("discovery", "ok", fmt.Sprintf("%d running containers, %d selected services", total, managed))
 	return findings, result

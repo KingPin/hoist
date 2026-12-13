@@ -91,3 +91,20 @@ func TestOverlappingPhases(t *testing.T) {
 		t.Fatal(u.phases)
 	}
 }
+
+func TestRedirectedErrors(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	prev := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = prev }()
+	u := output{cfg: config.Runtime{Mode: "dry-run"}, color: true, errorColor: isTerminal(f)}
+	u.report([]serviceView{{Service: "web", Status: engine.Blocked, Reason: "drift"}, {Service: "worker", Status: engine.OutsideWindow, Reason: "outside the maintenance window"}}, 0, nil)
+	b, err := os.ReadFile(f.Name())
+	if err != nil || !bytes.Contains(b, []byte("drift")) || bytes.ContainsAny(b, "\033") || bytes.Contains(b, []byte("worker")) {
+		t.Fatal(string(b), err)
+	}
+}

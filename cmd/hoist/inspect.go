@@ -141,7 +141,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			}
 		}
 		if r.Err != nil {
-			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
+			err = errors.Join(err, engine.ServiceError{Target: r.Target(), Err: r.Err})
 		}
 		v := describe(r, cfg.Verbose, o)
 		if (cfg.Mode == "explain" || cfg.Mode == "dry-run") && r.Status == engine.Ready {

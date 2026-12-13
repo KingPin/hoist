@@ -22,6 +22,7 @@ import (
 )
 
 type Event struct {
+	Failure                                                                                                    string `json:"failure,omitempty"`
 	Project, Health, Recovery, ReleaseURL                                                                      string
 	Source                                                                                                     string `json:"-"`
 	Replicas                                                                                                   int
@@ -100,6 +101,7 @@ func destinations(cfg, labels map[string]string) []destination {
 }
 
 type pending struct {
+	queued                             bool
 	Event                              Event
 	Destination, Key, Service, Channel string
 }
@@ -172,6 +174,9 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 		return report, err
 	}
 	report.Pending = len(j.Pending)
+	for i := range j.Pending {
+		j.Pending[i].queued = true
+	}
 	if j.Last == nil {
 		j.Last = map[string]string{}
 	}
@@ -246,36 +251,42 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 		if d.Channel == "discord" && throttled[d.Endpoint] {
 			continue
 		}
-		err := send(ctx, cfg, d, batch, &discord)
-		if discord.limited && len(report.RateLimited) == 0 {
-			report.RateLimited = append(report.RateLimited, "discord")
+		pages := [][]pending{batch}
+		if d.Channel == "discord" && d.Rollup {
+			pages = discordPages(batch)
 		}
-		if err != nil {
-			report.Failed += len(batch)
-			if errors.Is(err, errLimited) {
-				throttled[d.Endpoint] = true
-				if len(throttled) > 1 {
-					continue
+		for _, batch := range pages {
+			err := send(ctx, cfg, d, batch, &discord)
+			if discord.limited && len(report.RateLimited) == 0 {
+				report.RateLimited = append(report.RateLimited, "discord")
+			}
+			if err != nil {
+				report.Failed += len(batch)
+				if errors.Is(err, errLimited) {
+					throttled[d.Endpoint] = true
+					if len(throttled) > 1 {
+						break
+					}
 				}
+				for _, p := range batch {
+					blocked[p.Destination] = true
+				}
+				errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
+				break
 			}
+			sent := map[string]bool{}
 			for _, p := range batch {
-				blocked[p.Destination] = true
+				sent[p.Key] = true
+				j.Sent[p.Destination+p.Event.Status] = time.Now().UTC()
+				completed[p.Service] = latest[p.Service]
 			}
-			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
-			continue
+			j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
+			if err := j.save(path); err != nil {
+				return report, err
+			}
+			report.Delivered += len(batch)
+			report.Pending = len(j.Pending)
 		}
-		sent := map[string]bool{}
-		for _, p := range batch {
-			sent[p.Key] = true
-			j.Sent[p.Destination+p.Event.Status] = time.Now().UTC()
-			completed[p.Service] = latest[p.Service]
-		}
-		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
-		if err := j.save(path); err != nil {
-			return report, err
-		}
-		report.Delivered += len(batch)
-		report.Pending = len(j.Pending)
 	}
 	for _, p := range j.Pending {
 		delete(completed, p.Service)
@@ -342,6 +353,9 @@ func summary(batch []pending) string {
 	for i, p := range batch {
 		e := p.Event
 		line := fmt.Sprintf("\n• [%s] %s (%s) %.11s → %.11s", e.Status, e.Container, e.Image, id(e.OldID), id(e.NewID))
+		if e.Failure != "" {
+			line = fmt.Sprintf("\n• [%s] %s (%s) — %s", e.Status, e.Container, e.Image, e.Failure)
+		}
 		if clip(msg+line, 4064) != msg+line {
 			return fmt.Sprintf("%s\n+%d more", msg, len(batch)-i)
 		}
@@ -383,10 +397,13 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	if host != "" {
 		msg += "\nHost: " + host
 	}
+	if e.Failure != "" {
+		msg += "\n" + e.Failure
+	}
 	if details := e.details(); details != "" {
 		msg += "\n" + details
 	}
-	if d.Rollup {
+	if d.Rollup && d.Channel != "discord" {
 		title = "Hoist run summary"
 		msg = summary(batch)
 	}
@@ -403,7 +420,7 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	case "generic":
 		payload = obj{"type": e.Status, "timestamp": ts, "container": e.Container, "image": e.Image, "old_image_id": id(e.OldID), "new_image_id": id(e.NewID), "old_version": e.OldVersion, "new_version": e.NewVersion, "old_revision": e.OldRevision, "new_revision": e.NewRevision}
 		payload["host"] = host
-		for k, v := range map[string]string{"project": e.Project, "service": e.Service, "health": e.Health, "recovery": e.Recovery, "release_url": e.ReleaseURL} {
+		for k, v := range map[string]string{"project": e.Project, "service": e.Service, "health": e.Health, "recovery": e.Recovery, "release_url": e.ReleaseURL, "failure": e.Failure} {
 			if v != "" {
 				payload[k] = v
 			}
@@ -424,17 +441,35 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 			payload = obj{"type": e.Status, "timestamp": ts, "current_version": e.OldVersion, "new_version": e.NewVersion, "release_url": e.Image}
 		}
 	case "discord":
+		if !d.Rollup && e.Status != "self_update_available" {
+			title = discordStatus(e.Status)
+		}
+
 		color := 3447003
 		if e.Status == "update_failure" {
 			color = 15158332
 		} else if e.Status == "update_success" || e.Status == "update_recovered" {
 			color = 3066993
 		}
+		if d.Rollup {
+			title = "Hoist run summary"
+			msg, color = discordSummary(batch)
+		}
+		if batch[0].queued {
+			title = "Queued · " + title
+		}
 		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
 		if d.Rollup || e.Status == "self_update_available" || e.Status == "notification_test" {
 			embed["description"] = msg
 		} else {
-			fields := []obj{{"name": "Container", "value": clip(e.Container, 1024)}, {"name": "Image", "value": clip(e.Image, 1024)}, {"name": "Image ID", "value": fmt.Sprintf("%.11s → %.11s", id(e.OldID), id(e.NewID))}}
+			fields := []obj{{"name": "Container", "value": discordValue(e.Container)}, {"name": "Image", "value": discordValue(e.Image)}}
+			if change := discordChange(e); change != "" {
+				fields = append(fields, obj{"name": "Images", "value": change})
+			}
+			if e.Failure != "" {
+				fields = append(fields, obj{"name": "Reason", "value": discordValue(e.Failure)})
+			}
+			e.OldVersion, e.NewVersion = "", "" // Already shown in the image transition above.
 			if details := e.details(); details != "" {
 				fields = append(fields, obj{"name": "Details", "value": clip(details, 1024)})
 			}

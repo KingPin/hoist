@@ -55,7 +55,7 @@
 # Default tag filter — equivalent to passing --tag on every run (default: none)
 # TAG=production
 
-# Log containers skipped due to missing hoist labels (default: false). Automatically enabled by --dry-run.
+# Log containers skipped due to missing hoist labels (default: false). Use --dry-run --verbose for operation timings.
 # VERBOSE=true
 
 # Name updated/failed containers in the end-of-run summary line, e.g.
@@ -66,7 +66,7 @@
 # CURL_TIMEOUT=30
 
 # Only run during this time window (24h format HH:MM-HH:MM). Midnight-spanning works: "22:00-04:00".
-# Leave empty to run any time. --dry-run bypasses this check.
+# Leave empty to run any time. Previews report services outside the window.
 # MAINTENANCE_WINDOW=02:00-06:00
 
 # Hostname shown in Discord embed footers ("Powered by Hoist • <hostname>"). Useful when

@@ -147,3 +147,34 @@ setup() {
         jq -e '.services[0].status == "blocked" and (.error | contains("service-stopped.json"))' <<<"$output"
     done
 }
+
+@test "dry-run reports readiness concisely unless verbose is requested" {
+    run "$HOIST_BIN" --dry-run
+    [ "$status" = 0 ]
+    [[ "$output" == *Ready* && "$output" != *preflight* && "$output" != *"Phase times"* ]]
+    run "$HOIST_BIN" --dry-run --verbose
+    [ "$status" = 0 ]
+    [[ "$output" == *preflight* && "$output" == *"Phase times"* ]]
+}
+
+@test "doctor flags implicit rollback once and respects an explicit opt-out" {
+    run "$HOIST_BIN" --doctor --json
+    [ "$status" = 0 ]
+    jq -e 'any(.[]; .check=="rollback" and .status=="warning")' <<< "$output"
+    printf 'ROLLBACK_DEFAULT=false\n' >> "$HOIST_CONFIG"
+    run "$HOIST_BIN" --doctor --json
+    [ "$status" = 0 ]
+    jq -e 'all(.[]; .check!="rollback") and any(.[]; .check=="demo/web" and .status=="ok" and .service.auto_rollback=="disabled")' <<< "$output"
+}
+
+@test "service failures reach stderr exactly once and preserve exit status" {
+    for mode in --check --dry-run --explain --quiet; do
+        PREFLIGHT=drift run --separate-stderr "$HOIST_BIN" "$mode"
+        [ "$status" = 1 ]
+        [ "$(grep -c 'Compose image mismatch' <<<"$stderr")" = 1 ]
+        [[ "$output" != *"Compose image mismatch"* && "$stderr" == *"demo/web"* ]]
+    done
+    FAIL_PS=1 run --separate-stderr "$HOIST_BIN" --dry-run
+    [ "$status" = 1 ]
+    [[ "$stderr" == *"docker ps"* ]]
+}

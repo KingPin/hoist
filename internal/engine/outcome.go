@@ -34,3 +34,12 @@ func (s Outcome) blocksGroup() bool {
 	}
 	return false
 }
+
+// ServiceError identifies failures that also appear in the service report.
+type ServiceError struct {
+	Target string
+	Err    error
+}
+
+func (e ServiceError) Error() string { return e.Target + ": " + e.Err.Error() }
+func (e ServiceError) Unwrap() error { return e.Err }

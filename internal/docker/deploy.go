@@ -80,7 +80,25 @@ func (c Client) checkConfig(ctx context.Context, s Service) error {
 	return nil
 }
 
-func (c Client) Preflight(ctx context.Context, s *Service) error {
+type resolvedProject struct {
+	Services map[string]struct {
+		Image, Platform string
+		Build           *struct{}
+	}
+}
+
+type composeCache map[[4]string]resolvedProject
+
+// PreflightBatch shares only the image and build metadata for one serial
+// project batch. Service hashes, local images and replica IDs stay uncached.
+func (c Client) PreflightBatch() func(context.Context, *Service) error {
+	cache := make(composeCache)
+	return func(ctx context.Context, s *Service) error { return c.preflight(ctx, s, cache) }
+}
+
+func (c Client) Preflight(ctx context.Context, s *Service) error { return c.preflight(ctx, s, nil) }
+
+func (c Client) preflight(ctx context.Context, s *Service, cache composeCache) error {
 	s.prepared = false
 	if s.Invalid != "" || !serviceName.MatchString(s.Name) || !projectName.MatchString(s.Project) || !filepath.IsAbs(s.WorkDir) || len(s.Files) == 0 || len(s.Replicas) == 0 || s.Current.ID == "" || s.Image == "" || strings.HasPrefix(s.Image, "-") {
 		return errors.New("invalid Compose service")
@@ -97,34 +115,10 @@ func (c Client) Preflight(ctx context.Context, s *Service) error {
 			return fmt.Errorf("missing Compose input: %s", path)
 		}
 	}
-	b, err := c.compose(ctx, *s, "", "config", "--format", "json")
-	if err != nil {
+	if err := c.matchImage(ctx, s, cache); err != nil {
 		return err
 	}
-	var config struct {
-		Services map[string]struct {
-			Image, Platform string
-			Build           *struct{}
-		}
-	}
-	if json.Unmarshal(b, &config) != nil {
-		return errors.New("invalid Compose configuration response")
-	}
-	svc, ok := config.Services[s.Name]
-	if !ok {
-		return errors.New("service absent from resolved Compose configuration, check files and profiles")
-	}
-	if svc.Image == "" {
-		if svc.Build != nil {
-			return ErrLocalBuild
-		}
-		return errors.New("resolved Compose service has no image or build")
-	}
-	if svc.Image != s.Image {
-		return fmt.Errorf("Compose image mismatch (tracked %s, resolved %s), check files and environment", imageDescription(s.Image), imageDescription(svc.Image))
-	}
-	s.Platform = svc.Platform
-	if err = c.checkConfig(ctx, *s); err != nil {
+	if err := c.checkConfig(ctx, *s); err != nil {
 		return err
 	}
 	old, err := c.inspectImage(ctx, s.Current.ID, "")
@@ -140,6 +134,49 @@ func (c Client) Preflight(ctx context.Context, s *Service) error {
 	s.prepared = true
 	return nil
 }
+
+func (c Client) matchImage(ctx context.Context, s *Service, cache composeCache) error {
+	key := [4]string{s.Project, s.WorkDir, strings.Join(s.Files, "\x00"), s.Labels[compose+"project.environment_file"]}
+	config, found := cache[key]
+	if !found {
+		b, err := c.compose(ctx, *s, "", "config", "--format", "json")
+		if err != nil {
+			return err
+		}
+		if json.Unmarshal(b, &config) != nil {
+			return errors.New("invalid Compose configuration response")
+		}
+		if cache != nil {
+			cache[key] = config
+		}
+	}
+	svc, ok := config.Services[s.Name]
+	if !ok {
+		return errors.New("service absent from resolved Compose configuration, check files and profiles")
+	}
+	if svc.Image == "" {
+		if svc.Build != nil {
+			return ErrLocalBuild
+		}
+		return errors.New("resolved Compose service has no image or build")
+	}
+	if svc.Image != s.Image {
+		return fmt.Errorf("Compose image mismatch (tracked %s, resolved %s), check files and environment", imageDescription(s.Image), imageDescription(svc.Image))
+	}
+	s.Platform = svc.Platform
+	return nil
+}
+
+func (c Client) revalidate(ctx context.Context, s Service) error {
+	// A pinned override masks changes to the underlying image in config --hash.
+	if s.Labels[original] != "" {
+		if err := c.matchImage(ctx, &s, nil); err != nil {
+			return err
+		}
+	}
+	return c.checkConfig(ctx, s)
+}
+
 func (c Client) verifyIDs(ctx context.Context, s Service) error {
 	ids, err := c.ids(ctx, s)
 	if err != nil {
@@ -200,7 +237,7 @@ func (c Client) Deploy(ctx context.Context, s Service, img Image) error {
 	if !s.prepared || img.ID == "" {
 		return errors.New("deployment requires service preflight and image ID")
 	}
-	if err := c.checkConfig(ctx, s); err != nil {
+	if err := c.revalidate(ctx, s); err != nil {
 		return errors.Join(ErrDrift, err)
 	}
 	// A rollback may need to replace partially recreated containers.
@@ -282,7 +319,7 @@ func (c Client) Stop(ctx context.Context, s Service) error {
 	if !s.prepared {
 		return errors.New("stop requires preflight")
 	}
-	if err := c.checkConfig(ctx, s); err != nil {
+	if err := c.revalidate(ctx, s); err != nil {
 		return errors.Join(ErrDrift, err)
 	}
 	if err := c.verifyIDs(ctx, s); err != nil {

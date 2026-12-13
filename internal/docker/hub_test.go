@@ -16,7 +16,7 @@ type hubTransport func(*http.Request) (*http.Response, error)
 
 func (f hubTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestAnonymousCheck(t *testing.T) {
+func TestRegistryCheck(t *testing.T) {
 	oldID := "sha256:" + strings.Repeat("a", 64)
 	newID := "sha256:" + strings.Repeat("b", 64)
 	child := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":"%s"}}`, newID)
@@ -41,6 +41,7 @@ esac`)
 	original := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = original })
 	mode := "ok"
+	wantBasic := ""
 	calls := 0
 	authHost, registry, scope, imageTag := "auth.docker.io", "registry-1.docker.io", "demo/app", "latest"
 	http.DefaultTransport = hubTransport(func(req *http.Request) (*http.Response, error) {
@@ -54,6 +55,12 @@ esac`)
 		var body string
 		switch req.URL.Host + req.URL.Path {
 		case authHost + "/token":
+			if req.Header.Get("Authorization") != wantBasic {
+				t.Fatal("wrong token request credential")
+			}
+			if mode == "redirect-auth" {
+				return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{"https://other.invalid/token"}}, Body: http.NoBody}, nil
+			}
 			if mode == "denied" {
 				return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 			}
@@ -61,10 +68,13 @@ esac`)
 			if authHost == "ghcr.io" {
 				service = "ghcr.io"
 			}
-			if req.URL.Query().Get("service") != service || req.URL.Query().Get("scope") != "repository:"+scope+":pull" || req.Header.Get("Authorization") != "" {
+			if req.URL.Query().Get("service") != service || req.URL.Query().Get("scope") != "repository:"+scope+":pull" {
 				t.Fatal("unexpected auth scope or credentials")
 			}
 			body = `{"token":"temporary"}`
+			if mode == "access" {
+				body = `{"access_token":"temporary"}`
+			}
 		case registry + "/v2/" + scope + "/manifests/" + imageTag:
 			if req.Header.Get("Authorization") != "Bearer temporary" {
 				t.Fatal("wrong bearer token")
@@ -74,6 +84,9 @@ esac`)
 			}
 			body = fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64","variant":"v8"},"digest":"%s"}]}`, digest)
 		case registry + "/v2/" + scope + "/manifests/" + digest:
+			if req.Header.Get("Authorization") != "Bearer temporary" {
+				t.Fatal("credential isolation on child manifest")
+			}
 			body = child
 			if mode == "mismatch" {
 				body += " "
@@ -91,22 +104,24 @@ esac`)
 			t.Fatal(ref, id, err, trace)
 		}
 	}
-	check("demo/app", newID, "Docker Hub HTTPS")
+	check("demo/app", newID, "Docker Hub HTTPS · anonymous")
 	if calls != 3 {
 		t.Fatalf("expected token, index and one child, got %d requests", calls)
 	}
 	for _, mode = range []string{"mismatch", "redirect"} {
-		check("docker.io/demo/app:latest", oldID, "Docker Hub HTTPS,Docker CLI")
+		check("docker.io/demo/app:latest", oldID, "Docker Hub HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
 	}
 	authHost, registry, scope, imageTag = "ghcr.io", "ghcr.io", "org/nested/app", "v1.2.3"
 	const ghcr = "ghcr.io/org/nested/app:v1.2.3"
 	mode, calls = "ok", 0
-	check(ghcr, newID, "GHCR HTTPS")
+	check(ghcr, newID, "GHCR HTTPS · anonymous")
 	if calls != 3 {
 		t.Fatalf("GHCR made %d requests", calls)
 	}
-	for _, mode = range []string{"denied", "redirect", "mismatch"} {
-		check(ghcr, oldID, "GHCR HTTPS,Docker CLI")
+	mode = "denied"
+	check(ghcr, oldID, "GHCR HTTPS · anonymous,Docker CLI · token request failed")
+	for _, mode = range []string{"redirect", "mismatch"} {
+		check(ghcr, oldID, "GHCR HTTPS · anonymous,Docker CLI · manifest or platform lookup failed")
 	}
 	calls = 0
 	for _, ref := range []string{
@@ -114,10 +129,10 @@ esac`)
 		"ghcr.io/org/app@" + digest, "ghcr.io/org/../app", "ghcr.io.evil/org/app",
 		"ghcr.io:5000/org/app", "ghcr.io/app", "ghcr.io/org/app?abc",
 	} {
-		check(ref, oldID, "Docker CLI")
+		check(ref, oldID, "Docker CLI · unsupported image reference")
 	}
 	t.Setenv("MIRRORS", "1")
-	check("demo/app", oldID, "Docker CLI")
+	check("demo/app", oldID, "Docker CLI · registry mirrors configured or unavailable")
 	t.Setenv("MIRRORS", "0")
 	if err := os.Mkdir(filepath.Join(dir, ".docker"), 0700); err != nil {
 		t.Fatal(err)
@@ -125,9 +140,49 @@ esac`)
 	if err := os.WriteFile(filepath.Join(dir, ".docker", "config.json"), []byte(`{"credsStore":"secretservice"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	check("demo/app", oldID, "Docker CLI")
-	check(ghcr, oldID, "Docker CLI")
+	check("demo/app", oldID, "Docker CLI · Docker credential store")
+	check(ghcr, oldID, "Docker CLI · Docker credential store")
 	if calls != 0 {
 		t.Fatalf("%d unexpected HTTPS requests", calls)
+	}
+
+	setConfig := func(cfg string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, ".docker", "config.json"), []byte(cfg), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setConfig(`{"auths":{"https://index.docker.io/v1/":{"auth":"dTpo"},"ghcr.io":{"auth":"dTpn"},"other.invalid":{"auth":"unsupported"}}}`)
+	mode, wantBasic = "access", "Basic dTpn"
+	check(ghcr, newID, "GHCR HTTPS · authenticated")
+	mode = "redirect-auth"
+	check(ghcr, oldID, "GHCR HTTPS · authenticated,Docker CLI · token request failed")
+	mode = "denied"
+	check(ghcr, oldID, "GHCR HTTPS · authenticated,Docker CLI · token request failed")
+	authHost, registry, scope, imageTag = "auth.docker.io", "registry-1.docker.io", "demo/app", "latest"
+	mode, wantBasic = "ok", "Basic dTpo"
+	check("demo/app", newID, "Docker Hub HTTPS · authenticated")
+	setConfig(`{"auths":{"ghcr.io":{"auth":"dTpn"},"docker.io.example":{"auth":"dTpo"}},"credHelpers":{"private.invalid":"helper"}}`)
+	wantBasic = ""
+	check("demo/app", newID, "Docker Hub HTTPS · anonymous")
+	calls = 0
+	for _, tc := range []struct{ cfg, reason string }{
+		{`{"auths":{"docker.io":{"auth":"broken"}}}`, "invalid registry credentials"},
+		{`{"auths":{"docker.io/demo":{"auth":"dTpo"}}}`, "unsupported registry credential key"},
+		{`{"auths":{"http://index.docker.io/v1/":{"auth":"dTpo"}}}`, "unsupported registry credential key"},
+		{`{"auths":{"docker.io":{"auth":"dTpo","identitytoken":"unused"}}}`, "unsupported registry credentials"},
+		{`{"auths":{"docker.io":{"auth":"dTpo"},"index.docker.io":{"auth":"dTpn"}}}`, "ambiguous registry credentials"},
+		{`{"currentContext":"remote"}`, "custom Docker configuration"},
+		{`{"HttpHeaders":{"X-Token":"unused"}}`, "custom Docker configuration"},
+		{`{"credHelpers":{"https://index.docker.io/v1/":"private"}}`, "registry credential helper"},
+		{`malformed`, "invalid Docker configuration"},
+	} {
+		setConfig(tc.cfg)
+		check("demo/app", oldID, "Docker CLI · "+tc.reason)
+	}
+	t.Setenv("DOCKER_HOST", "unix:///private")
+	check("demo/app", oldID, "Docker CLI · DOCKER_HOST configured")
+	if calls != 0 {
+		t.Fatal("unexpected requests for unsupported settings")
 	}
 }
