@@ -109,3 +109,36 @@ func TestDoctorMissingDocker(t *testing.T) {
 		t.Fatal(findings)
 	}
 }
+
+func TestDoctorSummary(t *testing.T) {
+	findings := []Finding{{Check: "context", Status: "ok", Detail: "default"}}
+	var b strings.Builder
+	if err := printDoctor(&b, findings, true); err != nil || b.String() != "0 warnings · 0 errors\n" {
+		t.Fatal(b.String(), err)
+	}
+	findings = append(findings, Finding{Check: "demo/web", Status: "warning", Service: &doctorService{Running: 2, Replicas: 2, Health: "no health check", Rollback: "disabled", Preflight: "failed", Notes: "invalid\nproject"}})
+	for _, quiet := range []bool{false, true} {
+		b.Reset()
+		if err := printDoctor(&b, findings, quiet); err != nil {
+			t.Fatal(err)
+		}
+		text := b.String()
+		if strings.Count(text, "demo/web") != 1 || strings.Contains(text, "default") == quiet {
+			t.Fatal(text)
+		}
+		for _, want := range []string{"2/2", "no health check", "disabled", "failed", "invalid project", "1 warning · 0 errors"} {
+			if !strings.Contains(text, want) {
+				t.Error(want, text)
+			}
+		}
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	w.Close()
+	if printDoctor(w, findings, false) == nil {
+		t.Fatal("output failure ignored")
+	}
+}

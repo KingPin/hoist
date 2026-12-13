@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/KingPin/hoist/internal/config"
@@ -19,9 +21,19 @@ import (
 )
 
 type Finding struct {
-	Check  string `json:"check"`
-	Status string `json:"status"`
-	Detail string `json:"detail"`
+	Check   string         `json:"check"`
+	Status  string         `json:"status"`
+	Detail  string         `json:"detail"`
+	Service *doctorService `json:"service,omitempty"`
+}
+
+type doctorService struct {
+	Running   int    `json:"running"`
+	Replicas  int    `json:"replicas"`
+	Health    string `json:"health"`
+	Rollback  string `json:"auto_rollback"`
+	Preflight string `json:"preflight"`
+	Notes     string `json:"notes,omitempty"`
 }
 
 const (
@@ -33,7 +45,7 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 	var findings []Finding
 	var result error
 	add := func(check, status, detail string) {
-		findings = append(findings, Finding{check, status, detail})
+		findings = append(findings, Finding{Check: check, Status: status, Detail: detail})
 		if status == "error" {
 			result = errors.New("doctor detected errors")
 		}
@@ -119,36 +131,100 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 			continue
 		}
 		managed++
+		row := doctorService{Replicas: len(p.Service.Replicas), Health: p.Health(), Rollback: "-", Preflight: "skipped"}
+		status := "ok"
+		var notes []string
 		switch {
 		case p.Err != nil:
-			add(target, "error", p.Err.Error())
-		case d.Compose != "":
+			status = "error"
+			notes = append(notes, p.Err.Error())
+		case d.Compose == "":
+			status = "warning"
+		default:
 			if err := client.Preflight(ctx, &p.Service); err != nil {
-				add(target, "warning", err.Error())
+				status = "warning"
+				notes = append(notes, err.Error())
+				row.Preflight = "failed"
 			} else {
-				add(target, "ok", "Compose preflight passed")
+				row.Preflight = "passed"
 			}
 		}
+		missing := 0
 		for _, rep := range p.Service.Replicas {
-			switch {
-			case rep.Status != "running" || rep.Health == "unhealthy":
-				add(target, "warning", rep.Name+" unhealthy or stopped")
-			case rep.Health == "":
-				add(target, "warning", rep.Name+" has no health check")
-			case rep.Health == "starting":
-				add(target, "warning", rep.Name+" starting")
+			if rep.Status == "running" {
+				row.Running++
+			}
+			if rep.Health == "" {
+				missing++
+			}
+			if rep.Status != "running" || rep.Health == "unhealthy" || rep.Health == "starting" {
+				notes = append(notes, rep.Name+" "+strings.TrimSpace(rep.Status+" "+rep.Health))
 			}
 		}
-		rollback := p.Labels["rollback"]
-		if rollback == "" {
-			rollback = o["ROLLBACK_DEFAULT"]
+		if missing > 0 {
+			if row.Health == "running" {
+				row.Health = "no health check"
+			}
+			if missing != row.Replicas || row.Health != "no health check" {
+				row.Health = fmt.Sprintf("%s (%d missing)", row.Health, missing)
+			}
 		}
-		if p.Update && !config.True(rollback) {
-			add(target, "warning", "automatic rollback disabled")
+		if p.Update {
+			rollback := p.Labels["rollback"]
+			if rollback == "" {
+				rollback = o["ROLLBACK_DEFAULT"]
+			}
+			row.Rollback = "enabled"
+			if !config.True(rollback) {
+				row.Rollback = "disabled"
+			}
 		}
+		if status == "ok" && (missing > 0 || row.Rollback == "disabled" || len(notes) > 0) {
+			status = "warning"
+		}
+		detail := fmt.Sprintf("Compose preflight %s, %s, automatic rollback %s", row.Preflight, row.Health, row.Rollback)
+		if len(notes) > 0 {
+			row.Notes = strings.Join(notes, ", ")
+			detail += ", " + row.Notes
+		}
+		add(target, status, detail)
+		findings[len(findings)-1].Service = &row
 	}
 	add("discovery", "ok", fmt.Sprintf("%d running containers, %d selected services", total, managed))
 	return findings, result
+}
+
+func printDoctor(out io.Writer, findings []Finding, quiet bool) error {
+	var text strings.Builder
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	warnings, failures := 0, 0
+	for _, f := range findings {
+		switch f.Status {
+		case "warning":
+			warnings++
+		case "error":
+			failures++
+		}
+		if f.Service == nil && (!quiet || f.Status != "ok") {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", f.Status, clean(f.Check), clean(f.Detail))
+		}
+	}
+	header := false
+	for _, f := range findings {
+		s := f.Service
+		if s == nil || quiet && f.Status == "ok" {
+			continue
+		}
+		if !header {
+			fmt.Fprintln(w, "\nSTATUS\tSERVICE\tREPLICAS\tHEALTH\tAUTO-ROLLBACK\tPREFLIGHT")
+			header = true
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\n", f.Status, clean(f.Check), s.Running, s.Replicas, clean(s.Health), s.Rollback, s.Preflight, clean(s.Notes))
+	}
+	fmt.Fprintf(w, "%s · %s\n", count(warnings, "warning"), count(failures, "error"))
+	w.Flush()
+	_, err := io.WriteString(out, text.String())
+	return err
 }
 
 func scheduleStatus(ctx context.Context) []Finding {
@@ -157,12 +233,12 @@ func scheduleStatus(ctx context.Context) []Finding {
 	var findings []Finding
 	if runtime.GOOS == "darwin" {
 		if exec.CommandContext(ctx, "launchctl", "print", fmt.Sprintf("gui/%d/com.sumguy.hoist", os.Getuid())).Run() == nil {
-			findings = append(findings, Finding{"schedule", "ok", "launchd agent loaded"})
+			findings = append(findings, Finding{Check: "schedule", Status: "ok", Detail: "launchd agent loaded"})
 		}
 		return findings
 	}
 	if st, err := os.Stat("/etc/cron.d/hoist"); err == nil && st.Mode().IsRegular() {
-		findings = append(findings, Finding{"schedule", "ok", "/etc/cron.d/hoist present"})
+		findings = append(findings, Finding{Check: "schedule", Status: "ok", Detail: "/etc/cron.d/hoist present"})
 	}
 	for _, scope := range []string{"system", "user"} {
 		out, err := exec.CommandContext(ctx, "systemctl", "--"+scope, "show", "hoist.timer", "--property=LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime").Output()
@@ -185,7 +261,7 @@ func scheduleStatus(ctx context.Context) []Finding {
 		if next := fields["NextElapseUSecRealtime"]; next != "" {
 			detail += ", next " + next
 		}
-		findings = append(findings, Finding{"schedule", status, detail})
+		findings = append(findings, Finding{Check: "schedule", Status: status, Detail: detail})
 	}
 	return findings
 }
