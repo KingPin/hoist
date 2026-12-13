@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -22,7 +21,7 @@ var hubTag = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_.-]*(:[
 var ghcrTag = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9_.-]*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`)
 
 // Docker CLI can resolve every child of a multi-platform index. Fetch only the
-// running platform on anonymous lookups. Any miss falls back to Docker.
+// running platform on supported registries. Any miss falls back to Docker.
 func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string) {
 	// Registry and token origins are fixed. Never follow a server-supplied realm.
 	label, tokenURL, registry := "Docker Hub HTTPS", "https://auth.docker.io/token?service=registry.docker.io", "https://registry-1.docker.io"
@@ -43,12 +42,9 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 			return "", name + " configured"
 		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", "Docker home unavailable"
-	}
-	if _, err := os.Lstat(filepath.Join(home, ".docker", "config.json")); !os.IsNotExist(err) {
-		return "", "Docker configuration present"
+	basic, reason := registryAuth(ghcr)
+	if reason != "" {
+		return "", reason
 	}
 	timeout := 5 * time.Second
 	if c.Timeout > 0 {
@@ -69,12 +65,25 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		repo = "library/" + repo
 	}
 	if c.OnCheck != nil {
-		c.OnCheck(s, label+" · anonymous")
+		method := "anonymous"
+		if basic != "" {
+			method = "authenticated"
+		}
+		c.OnCheck(s, label+" · "+method)
 	}
 	scope := url.QueryEscape("repository:" + repo + ":pull")
-	body, err := registryGet(ctx, tokenURL+"&scope="+scope, "")
-	var auth struct{ Token string }
-	if err != nil || json.Unmarshal(body, &auth) != nil || auth.Token == "" {
+	body, err := registryGet(ctx, tokenURL+"&scope="+scope, basic)
+	var auth struct {
+		Token       string
+		AccessToken string `json:"access_token"`
+	}
+	if err != nil || json.Unmarshal(body, &auth) != nil {
+		return "", "token request failed"
+	}
+	if auth.Token == "" {
+		auth.Token = auth.AccessToken
+	}
+	if auth.Token == "" {
 		return "", "token request failed"
 	}
 	id, err = c.resolve(ctx, s, func(digest string) (manifest, error) {
@@ -82,7 +91,7 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 		if digest != "" {
 			key = digest
 		}
-		b, err := registryGet(ctx, registry+"/v2/"+repo+"/manifests/"+key, auth.Token)
+		b, err := registryGet(ctx, registry+"/v2/"+repo+"/manifests/"+key, "Bearer "+auth.Token)
 		if err != nil {
 			return manifest{}, err
 		}
@@ -97,13 +106,15 @@ func (c Client) checkRegistry(ctx context.Context, s Service) (id, reason string
 	return id, ""
 }
 
-func registryGet(ctx context.Context, endpoint, token string) ([]byte, error) {
+func registryGet(ctx context.Context, endpoint, authorization string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
+	if strings.HasPrefix(authorization, "Bearer ") {
 		req.Header.Set("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json")
 	}
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
