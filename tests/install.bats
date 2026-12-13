@@ -83,6 +83,7 @@ CURL
  export HOIST_TEST_ASSET="$HOIST_BIN" HOIST_CONFIG="$CONFIG_DIR/hoist.conf"
  export HOME="$BATS_TEST_TMPDIR" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
  export DOCKER_BINARY="$BATS_TEST_DIRNAME/fixtures/docker"
+ touch "$HOME/compose.yaml"
  cp "$BATS_TEST_DIRNAME/../hoist.sh" "$INSTALL_DIR/hoist"
  chmod +x "$INSTALL_DIR/hoist"
  printf '#!/bin/sh\necho "$*" >> "$HOME/systemctl.calls"\n' >"$INSTALL_DIR/systemctl"
@@ -109,5 +110,5 @@ CURL
  mv "$INSTALL_DIR/hoist.previous" "$INSTALL_DIR/hoist"
  cmp "$INSTALL_DIR/hoist" "$BATS_TEST_DIRNAME/../hoist.sh"
  "$INSTALL_DIR/hoist" --dry-run
- ! grep -Ev '^(ps|inspect) ' "$HOME/calls"
+ ! grep -Ev '^(ps|inspect|image inspect|compose .* (config|ps)) ' "$HOME/calls"
 }

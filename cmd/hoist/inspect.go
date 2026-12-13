@@ -84,6 +84,9 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		return u.report([]serviceView{}, 0, err)
 	}
 	plan := engine.Plan(services, o, time.Now())
+	if cfg.Mode != "list" {
+		engine.Readiness(ctx, c, plan, cfg.Parallel)
+	}
 	views := make([]serviceView, 0, len(plan))
 	var digests map[string]string
 	if cfg.Mode == "list" && cfg.Verbose {
@@ -107,20 +110,25 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if checks != nil {
 			r = checks[i]
 		} else if r.Status == "" {
-			r.Status = engine.Eligible
+			r.Status = engine.Ready
+			if cfg.Mode == "list" {
+				r.Status = engine.Eligible
+			}
 		}
 		if r.Err != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
 		}
 		v := describe(r, cfg.Verbose, o)
-		if cfg.Mode == "explain" && r.Status == engine.Eligible {
-			switch {
-			case r.Update && r.Notify:
-				v.Reason = "Update enabled, notifications enabled"
-			case r.Update:
-				v.Reason = "Update enabled, notifications disabled"
-			default:
-				v.Reason = "Notifications only"
+		if (cfg.Mode == "explain" || cfg.Mode == "dry-run") && r.Status == engine.Ready {
+			if cfg.Mode == "explain" {
+				switch {
+				case r.Update && r.Notify:
+					v.Reason = "Update enabled, notifications enabled"
+				case r.Update:
+					v.Reason = "Update enabled, notifications disabled"
+				default:
+					v.Reason = "Notifications only"
+				}
 			}
 			if !engine.InWindow(o["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
 				v.Status = engine.OutsideWindow
@@ -131,9 +139,13 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 				return e
 			}
 			if rec.Phase != "" {
-				v.Reason += ". Recovery state is " + human(rec.Phase)
+				v.Reason = strings.TrimPrefix(v.Reason+". Recovery state is "+human(rec.Phase), ". ")
+				if rec.Phase != "known_bad" {
+					v.Status = engine.Blocked
+					err = errors.Join(err, fmt.Errorf("%s: interrupted deployment", r.Target()))
+				}
 			}
-			if r.Update {
+			if cfg.Mode == "explain" && r.Update && v.Status == engine.Ready {
 				v.Reason += ". Candidate and group checks require a live run."
 			}
 		}

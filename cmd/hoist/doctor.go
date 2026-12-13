@@ -152,7 +152,11 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 	for _, s := range services {
 		total += len(s.Replicas)
 	}
-	for _, p := range engine.Plan(services, o, time.Now()) {
+	plan := engine.Plan(services, o, time.Now())
+	if d.Compose != "" {
+		engine.Readiness(ctx, client, plan, o.Runtime().Parallel)
+	}
+	for _, p := range plan {
 		if !p.Update && !p.Notify {
 			continue
 		}
@@ -166,19 +170,24 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		status := "ok"
 		var notes []string
 		switch {
-		case p.Err != nil:
-			status = "error"
-			notes = append(notes, p.Err.Error())
+		case p.Status == engine.LocalBuild:
+			row.Preflight = "local build"
+			row.Rollback = "-"
+		case p.Status == engine.Blocked || p.Err != nil:
+			status = "warning"
+			row.Preflight = "blocked"
+			if p.Err != nil {
+				notes = append(notes, p.Err.Error())
+			}
+		case p.Status != "":
+			row.Preflight = human(string(p.Status))
+			if p.Status == engine.GroupAborted {
+				status = "warning"
+			}
 		case d.Compose == "":
 			status = "warning"
 		default:
-			if err := client.Preflight(ctx, &p.Service); err != nil {
-				status = "warning"
-				notes = append(notes, err.Error())
-				row.Preflight = "failed"
-			} else {
-				row.Preflight = "passed"
-			}
+			row.Preflight = "passed"
 		}
 		if cacheReady {
 			if _, err := state.ReadHistory(dir, p.Key); err != nil {
@@ -206,7 +215,7 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 				row.Health = fmt.Sprintf("%s (%d missing)", row.Health, missing)
 			}
 		}
-		if p.Update {
+		if p.Update && p.Status != engine.LocalBuild {
 			rollback := p.Labels["rollback"]
 			if rollback == "" {
 				rollback = o["ROLLBACK_DEFAULT"]

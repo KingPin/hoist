@@ -16,7 +16,7 @@ setup() {
         touch "$HOME/up"
     done
     grep -qx 'manifest inspect test:latest' "$HOME/calls"
-    run grep -Ev '^(ps|inspect|manifest inspect|image inspect) ' "$HOME/calls"
+    run grep -Ev '^(ps|inspect|manifest inspect|image inspect|compose .* (config|ps)) ' "$HOME/calls"
     [ "$status" -eq 1 ]
 }
 
@@ -118,4 +118,22 @@ setup() {
     run "$HOIST_BIN" --retry-notify --json
     [ "$status" -eq 0 ]
     jq -e '.success and .delivered == 0 and .pending == 0' <<<"$output"
+}
+
+@test "RC4 preflight differentiates local builds and drift before any registry calls" {
+    for mode in --explain --check --dry-run; do
+        PREFLIGHT=local run "$HOIST_BIN" "$mode" --json
+        [ "$status" = 0 ]
+        jq -e '.services[0].status == "local_build"' <<<"$output"
+        PREFLIGHT=drift run "$HOIST_BIN" "$mode"
+        [ "$status" = 1 ]
+        [[ "$output" == *"Blocked"* && "$output" == *"tracked test:latest, resolved changed:v2"* ]]
+    done
+    PREFLIGHT=local run "$HOIST_BIN" --doctor
+    [[ "$output" == *"local build"* ]]
+    PREFLIGHT=drift run "$HOIST_BIN" --doctor
+    [[ "$output" == *"blocked"* && "$output" == *"changed:v2"* ]]
+    [ ! -e "$HOME/cache" ]
+    run grep -E '^(pull |manifest |.* up -d)' "$HOME/calls"
+    [ "$status" = 1 ]
 }

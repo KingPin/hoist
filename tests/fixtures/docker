@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Restrict the shared Docker fixture to read-only operations during previews.
 case "$*" in
- "ps "*|"inspect "*|"manifest inspect "*|"image inspect "*|"version "*|"context show"|"compose version --short") exec "${0%/*}/live-docker" "$@" ;;
+ "compose "*"config --format json"|"compose "*"config --hash web"|"compose "*"ps --all -q web"|"ps "*|"inspect "*|"manifest inspect "*|"image inspect "*|"version "*|"context show"|"compose version --short") exec "${0%/*}/live-docker" "$@" ;;
  *) echo "$*" >> "$HOME/calls"; exit 42 ;;
 esac

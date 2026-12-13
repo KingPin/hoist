@@ -216,6 +216,12 @@ func human(s string) string {
 		return "Updated"
 	case "manual_rollback":
 		return "Previous image restored"
+	case "ready":
+		return "Ready"
+	case "blocked":
+		return "Blocked"
+	case "local_build":
+		return "Skipped · locally built image"
 	case "eligible":
 		return "Eligible"
 	case "no_change":
@@ -302,7 +308,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	var updates, notifications int
 	for _, v := range rows {
 		counts[string(v.Status)]++
-		if v.Status == engine.Eligible {
+		if v.Status == engine.Ready {
 			if v.Update {
 				updates++
 			}
@@ -327,7 +333,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		if v.Status == engine.Skipped && u.cfg.Mode != "explain" {
 			level = slog.LevelDebug
 		}
-		if v.Reason != "" && u.cfg.Mode != "explain" || v.Recovery != "" {
+		if v.Status == engine.Blocked || v.Reason != "" && u.cfg.Mode != "explain" || v.Recovery != "" {
 			level = slog.LevelError
 		}
 		if u.cfg.Quiet && level < slog.LevelWarn && v.Status != engine.Updated && v.Status != engine.ManualRollback && v.Status != engine.Available {
@@ -357,11 +363,12 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), msg)
 		}
 	}
+	counts["skipped"] += counts["local_build"]
 	if u.cfg.Mode == "dry-run" || u.cfg.Mode == "explain" {
-		u.log(slog.LevelInfo, fmt.Sprintf("%d eligible to update, %d eligible to notify (no pulls)", updates, notifications))
+		u.log(slog.LevelInfo, fmt.Sprintf("%d ready to update, %d ready to notify, %d blocked, %d skipped (no pulls)", updates, notifications, counts["blocked"]+counts["group_aborted"], counts["skipped"]))
 	} else {
 		text := fmt.Sprintf("%s checked, %d updated, %d notified, %d up to date", count(len(rows), "service"), counts["updated"], n, counts["no_change"])
-		for _, k := range strings.Fields("available unknown skipped paused constraint_blocked group_aborted minimum_age cooldown known_bad update_failed unhealthy manual_rollback not_compose_managed") {
+		for _, k := range strings.Fields("available unknown blocked skipped paused constraint_blocked group_aborted minimum_age cooldown known_bad update_failed unhealthy manual_rollback not_compose_managed") {
 			if counts[k] > 0 {
 				text += fmt.Sprintf(", %d %s", counts[k], strings.ReplaceAll(k, "_", "-"))
 			}
@@ -384,7 +391,7 @@ func metrics(path string, rows []serviceView, success bool, d time.Duration) err
 		return err
 	}
 	defer os.Remove(f.Name())
-	ok, total, updated, failed, rollback := 0, 0, 0, 0, 0
+	ok, total, updated, failed, rollback, blocked := 0, 0, 0, 0, 0, 0
 	if success {
 		ok = 1
 	}
@@ -393,6 +400,9 @@ func metrics(path string, rows []serviceView, success bool, d time.Duration) err
 		if r.Status == engine.Updated {
 			updated++
 		}
+		if r.Status == engine.Blocked {
+			blocked++
+		}
 		if r.Status == engine.Unhealthy || r.Status == engine.UpdateFailed {
 			failed++
 		}
@@ -400,7 +410,7 @@ func metrics(path string, rows []serviceView, success bool, d time.Duration) err
 			rollback++
 		}
 	}
-	_, err = fmt.Fprintf(f, "hoist_last_run_success %d\nhoist_last_run_duration_seconds %.6f\nhoist_services_checked %d\nhoist_containers_discovered %d\nhoist_updates_applied %d\nhoist_updates_failed %d\nhoist_rollbacks %d\n", ok, d.Seconds(), len(rows), total, updated, failed, rollback)
+	_, err = fmt.Fprintf(f, "hoist_last_run_success %d\nhoist_last_run_duration_seconds %.6f\nhoist_services_checked %d\nhoist_containers_discovered %d\nhoist_updates_applied %d\nhoist_updates_failed %d\nhoist_rollbacks %d\nhoist_updates_blocked %d\n", ok, d.Seconds(), len(rows), total, updated, failed, rollback, blocked)
 	if err == nil {
 		err = f.Chmod(0644)
 	}
