@@ -62,3 +62,5 @@ WEBHOOK_ROLLUP_CHANNELS=discord
 ```
 
 `delivered` and `pending` count individual channel events, including those represented in a summary. `notified` counts services with at least one delivery in this pass and no remaining queued events. `rate_limited` includes channels that encountered throttling even when their retries succeeded.
+
+Failed events are a subset of pending events. The `failed` count includes unavailable routes and batches that returned an error during this pass. Events held behind a failed batch or disabled by policy remain pending.

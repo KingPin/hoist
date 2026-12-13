@@ -151,6 +151,7 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 type Report struct {
 	Delivered   int      `json:"delivered"`
 	Pending     int      `json:"pending"`
+	Failed      int      `json:"failed"`
 	Notified    int      `json:"notified"`
 	RateLimited []string `json:"rate_limited"`
 }
@@ -214,6 +215,7 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 		latest[p.Service] = p.Event.NewID
 		d, ok := routes[p.Destination]
 		if !ok {
+			report.Failed++
 			errs = append(errs, fmt.Errorf("%s: notification destination unavailable", p.Event.Container))
 			continue
 		}
@@ -247,6 +249,7 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 			report.RateLimited = append(report.RateLimited, "discord")
 		}
 		if err != nil {
+			report.Failed += len(batch)
 			if errors.Is(err, errLimited) {
 				throttled[d.Endpoint] = true
 				if len(throttled) > 1 {

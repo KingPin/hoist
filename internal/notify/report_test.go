@@ -18,11 +18,11 @@ func TestReportCountsEventsAndCompletedServices(t *testing.T) {
 		}
 	})
 	got, err := DeliverReport(context.Background(), cfg, events)
-	if err == nil || got.Pending != 1 || got.Delivered != 1 || got.Notified != 0 {
+	if err == nil || got.Pending != 1 || got.Failed != 1 || got.Delivered != 1 || got.Notified != 0 {
 		t.Fatal(got, err)
 	}
 	got, err = RetryReport(context.Background(), cfg, events)
-	if err != nil || got.Pending != 0 || got.Delivered != 1 || got.Notified != 1 || calls != 3 {
+	if err != nil || got.Pending != 0 || got.Failed != 0 || got.Delivered != 1 || got.Notified != 1 || calls != 3 {
 		t.Fatal(got, err, calls)
 	}
 }
@@ -51,7 +51,7 @@ func TestRetryAcrossRollupChange(t *testing.T) {
 			t.Fatal(got, err)
 		}
 		cfg["GLOBAL_DISCORD_WEBHOOK"] = "https://discord"
-		if got, err := DeliverReport(ctx, cfg, events); err != nil || got.Pending != 0 || got.Delivered != 1 || calls != 2 {
+		if got, err := DeliverReport(ctx, cfg, events); err != nil || got.Pending != 0 || got.Failed != 0 || got.Delivered != 1 || calls != 2 {
 			t.Fatal(got, err, calls)
 		}
 		if got, err := RetryReport(ctx, cfg, events); err != nil || got.Delivered != 0 || calls != 2 {

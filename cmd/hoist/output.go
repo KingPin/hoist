@@ -263,7 +263,7 @@ func (u *output) table(rows []serviceView) {
 	}
 }
 func deliverySummary(r notify.Report) string {
-	text := fmt.Sprintf("Notifications: %d delivered, %d pending", r.Delivered, r.Pending)
+	text := fmt.Sprintf("Notifications: %d delivered, %d pending (%d failed this pass)", r.Delivered, r.Pending, r.Failed)
 	if len(r.RateLimited) > 0 {
 		text += " · rate limited: " + strings.Join(r.RateLimited, ", ")
 	}
