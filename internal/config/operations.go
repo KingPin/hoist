@@ -108,8 +108,8 @@ func (o Options) validateSettings() error {
 			return err
 		}
 		base := filepath.Base(path)
-		reserved := base == "hoist.lock" || base == "delivery-v2.json" || base == "release-v2.json" || strings.HasPrefix(base, "history-") || strings.HasPrefix(base, "service-")
-		if paths[path] || filepath.Dir(path) == filepath.Clean(o["CACHE_LOCATION"]) && reserved {
+		reserved := base == ".migrated-v2" || base == "hoist.lock" || base == "delivery-v2.json" || base == "release-v2.json" || strings.HasPrefix(base, "history-") || strings.HasPrefix(base, "service-")
+		if paths[path] || reserved && (filepath.Dir(path) == filepath.Clean(o["CACHE_LOCATION"]) || filepath.Dir(path) == o["MIGRATE_TO"]) {
 			return fmt.Errorf("%s conflicts with a Hoist file", key)
 		}
 		paths[path] = true

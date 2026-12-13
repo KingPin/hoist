@@ -33,7 +33,7 @@ func defaults() Options {
 	o := Options{
 		"KEEP_PREVIOUS_IMAGES": "2", "IMAGE_RETENTION_DAYS": "7", "BLOCK_UNHEALTHY": "true", "HEALTHCHECK_STABILIZE": "0s", "MIN_AGE": "0s", "COOLDOWN": "0s",
 		"NOTIFY_FAILURES_ONLY": "false", "NOTIFY_RECOVERY": "false", "NOTIFY_COOLDOWN": "0s", "NOTIFY_POLICIES": "", "METRICS_FILE": "", "LOG_FORMAT": "text", "LOG_LEVEL": "info",
-		"PARALLEL": "1", "CACHE_LOCATION": "/tmp", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
+		"PARALLEL": "1", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
 	for _, k := range strings.Fields("LOG_FILE TAG VERBOSE MAINTENANCE_WINDOW HOIST_HOSTNAME HEALTHCHECKS_PING_URL WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
 		o[k] = ""
 	}
@@ -143,8 +143,12 @@ func Parse(args []string, executable string) (Options, error) {
 	if o["DRY_RUN"] == "true" {
 		o["VERBOSE"] = "true"
 	}
-	if o["CACHE_LOCATION"] == "/tmp" {
-		o["CACHE_LOCATION"] = fmt.Sprintf("/tmp/hoist-%d", os.Geteuid())
+	if !cron {
+		if err := o.resolveCache(os.Geteuid()); err != nil {
+			return nil, err
+		}
+	} else if _, set := o["CACHE_LOCATION"]; !set {
+		o["CACHE_LOCATION"] = "/tmp"
 	}
 	o["WEBHOOK_ROLLUP_CHANNELS"] = strings.Join(strings.Fields(o["WEBHOOK_ROLLUP_CHANNELS"]), "")
 	if err := o.validate(); err != nil {
@@ -171,7 +175,7 @@ func (o Options) load(path string) error {
 		key, raw, eq := strings.Cut(line, "=")
 		_, known := o[key]
 		v, ok := value(raw)
-		if !eq || !known || !ok {
+		if !eq || (!known && key != "CACHE_LOCATION") || !ok {
 			return fmt.Errorf("%s line %d: unsupported assignment or shell expression", path, n)
 		}
 		o[key] = v
