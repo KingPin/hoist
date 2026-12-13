@@ -81,15 +81,16 @@ func describe(r engine.Result, verbose bool, opts config.Options) serviceView {
 }
 
 type output struct {
-	warnings []string
-	cfg      config.Runtime
-	start    time.Time
-	file     *slog.Logger
-	color    bool
-	mu       sync.Mutex
-	terminal io.Writer
-	active   int
-	stop     chan struct{}
+	notifications *notify.Report
+	warnings      []string
+	cfg           config.Runtime
+	start         time.Time
+	file          *slog.Logger
+	color         bool
+	mu            sync.Mutex
+	terminal      io.Writer
+	active        int
+	stop          chan struct{}
 }
 
 func (u *output) log(level slog.Level, msg string) {
@@ -255,6 +256,14 @@ func (u *output) table(rows []serviceView) {
 		}
 	}
 }
+func deliverySummary(r notify.Report) string {
+	text := fmt.Sprintf("Notifications: %d delivered, %d pending", r.Delivered, r.Pending)
+	if len(r.RateLimited) > 0 {
+		text += " · rate limited: " + strings.Join(r.RateLimited, ", ")
+	}
+	return text
+}
+
 func (u *output) report(rows []serviceView, n int, err error) error {
 	d := time.Since(u.start)
 	if u.file != nil {
@@ -273,6 +282,9 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		obj := map[string]any{"mode": u.cfg.Mode, "services": rows, "notified": n, "duration_ms": d.Milliseconds(), "success": err == nil}
 		if err != nil {
 			obj["error"] = err.Error()
+		}
+		if u.notifications != nil {
+			obj["notifications"] = u.notifications
 		}
 		if len(u.warnings) > 0 {
 			obj["warnings"] = u.warnings
@@ -355,6 +367,13 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			}
 		}
 		u.log(slog.LevelInfo, fmt.Sprintf("%s · %s", text, elapsed(d)))
+		if r := u.notifications; r != nil && (r.Delivered > 0 || r.Pending > 0 || len(r.RateLimited) > 0) {
+			level := slog.LevelInfo
+			if r.Pending > 0 {
+				level = slog.LevelWarn
+			}
+			u.log(level, deliverySummary(*r))
+		}
 	}
 	return err
 }

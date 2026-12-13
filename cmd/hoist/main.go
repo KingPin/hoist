@@ -165,8 +165,15 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 				events = append(events, notify.Event{Key: p.Key, Labels: p.Labels})
 			}
 		}
-		n, err := notify.Retry(ctx, opts, events)
-		return u.delivery(n, err)
+		r, err := notify.RetryReport(ctx, opts, events)
+		if cfg.JSON {
+			return errors.Join(err, json.NewEncoder(os.Stdout).Encode(struct {
+				notify.Report
+				Success bool `json:"success"`
+			}{r, err == nil}))
+		}
+		fmt.Println(deliverySummary(r))
+		return err
 	}
 	live := cfg.Mode == "live"
 	if live || cfg.Mode == "update" {
@@ -200,7 +207,8 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		}
 		views = append(views, describe(r, cfg.Verbose, opts))
 	}
-	n, deliveryErr := notify.DeliverCount(ctx, opts, events)
+	report, deliveryErr := notify.DeliverReport(ctx, opts, events)
+	u.notifications = &report
 	if deliveryErr != nil {
 		u.log(slog.LevelWarn, "Notification failure: "+deliveryErr.Error())
 	}
@@ -219,7 +227,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			u.log(slog.LevelWarn, "Heartbeat: "+err.Error())
 		}
 	}
-	return u.report(views, n, runErr)
+	return u.report(views, report.Notified, runErr)
 }
 func (u *output) delivery(n int, err error) error {
 	if u.cfg.JSON {

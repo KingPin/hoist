@@ -109,3 +109,13 @@ setup() {
     [ ! -e "$HOME/cache" ]
     [ ! -e "$HOME/up" ]
 }
+
+@test "live and retry JSON distinguish acknowledged events from services" {
+    touch "$HOME/up"
+    run "$HOIST_BIN" --json
+    [ "$status" -eq 0 ]
+    jq -e '.notified == 0 and .notifications == {delivered:0,pending:0,notified:0,rate_limited:[]}' <<<"$output"
+    run "$HOIST_BIN" --retry-notify --json
+    [ "$status" -eq 0 ]
+    jq -e '.success and .delivered == 0 and .pending == 0' <<<"$output"
+}
