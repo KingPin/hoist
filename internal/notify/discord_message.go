@@ -1,6 +1,10 @@
 package notify
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+	"unicode/utf16"
+)
 
 func discordStatus(status string) string {
 	switch status {
@@ -55,4 +59,72 @@ func discordChange(e Event) string {
 	default:
 		return discordValue(old) + " → " + discordValue(next)
 	}
+}
+
+// Partition in journal order before grouping the lines in each message.
+// Queued events and current events get separate headings and acknowledgements.
+func discordPages(batch []pending) [][]pending {
+	var pages [][]pending
+	for len(batch) > 0 {
+		// Reserve room for the fixed set of status headings and their counts.
+		left := 4096 - 320
+		n := 0
+		for _, p := range batch {
+			if p.queued != batch[0].queued {
+				break
+			}
+			line := discordLine(p.Event)
+			for _, r := range line {
+				left -= utf16.RuneLen(r)
+			}
+			if left < 0 {
+				break
+			}
+			n++
+		}
+		pages = append(pages, batch[:n])
+		batch = batch[n:]
+	}
+	return pages
+}
+
+func discordLine(e Event) string {
+	label := e.Container
+	if e.Project != "" && e.Service != "" {
+		label = e.Project + "/" + e.Service
+	}
+	line := "\n• " + discordValue(label)
+	if e.Failure != "" {
+		return line + " — " + discordValue(e.Failure)
+	}
+	if change := discordChange(e); change != "" {
+		line += " · " + change
+	}
+	return line
+}
+
+func discordSummary(batch []pending) (string, int) {
+	var order []string
+	groups := map[string][]string{}
+	color := 3066993
+	for _, p := range batch {
+		status := discordStatus(p.Event.Status)
+		if groups[status] == nil {
+			order = append(order, status)
+		}
+		groups[status] = append(groups[status], discordLine(p.Event))
+		switch p.Event.Status {
+		case "update_failure":
+			color = 15158332
+		case "update_blocked", "update_aborted":
+			if color != 15158332 {
+				color = 15105570
+			}
+		}
+	}
+	var sections []string
+	for _, status := range order {
+		sections = append(sections, fmt.Sprintf("**%s (%d)**%s", status, len(groups[status]), strings.Join(groups[status], "")))
+	}
+	return strings.Join(sections, "\n\n"), color
 }

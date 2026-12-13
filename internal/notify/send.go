@@ -251,36 +251,42 @@ func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (
 		if d.Channel == "discord" && throttled[d.Endpoint] {
 			continue
 		}
-		err := send(ctx, cfg, d, batch, &discord)
-		if discord.limited && len(report.RateLimited) == 0 {
-			report.RateLimited = append(report.RateLimited, "discord")
+		pages := [][]pending{batch}
+		if d.Channel == "discord" && d.Rollup {
+			pages = discordPages(batch)
 		}
-		if err != nil {
-			report.Failed += len(batch)
-			if errors.Is(err, errLimited) {
-				throttled[d.Endpoint] = true
-				if len(throttled) > 1 {
-					continue
+		for _, batch := range pages {
+			err := send(ctx, cfg, d, batch, &discord)
+			if discord.limited && len(report.RateLimited) == 0 {
+				report.RateLimited = append(report.RateLimited, "discord")
+			}
+			if err != nil {
+				report.Failed += len(batch)
+				if errors.Is(err, errLimited) {
+					throttled[d.Endpoint] = true
+					if len(throttled) > 1 {
+						break
+					}
 				}
+				for _, p := range batch {
+					blocked[p.Destination] = true
+				}
+				errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
+				break
 			}
+			sent := map[string]bool{}
 			for _, p := range batch {
-				blocked[p.Destination] = true
+				sent[p.Key] = true
+				j.Sent[p.Destination+p.Event.Status] = time.Now().UTC()
+				completed[p.Service] = latest[p.Service]
 			}
-			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
-			continue
+			j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
+			if err := j.save(path); err != nil {
+				return report, err
+			}
+			report.Delivered += len(batch)
+			report.Pending = len(j.Pending)
 		}
-		sent := map[string]bool{}
-		for _, p := range batch {
-			sent[p.Key] = true
-			j.Sent[p.Destination+p.Event.Status] = time.Now().UTC()
-			completed[p.Service] = latest[p.Service]
-		}
-		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
-		if err := j.save(path); err != nil {
-			return report, err
-		}
-		report.Delivered += len(batch)
-		report.Pending = len(j.Pending)
 	}
 	for _, p := range j.Pending {
 		delete(completed, p.Service)
@@ -391,7 +397,7 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	if details := e.details(); details != "" {
 		msg += "\n" + details
 	}
-	if d.Rollup {
+	if d.Rollup && d.Channel != "discord" {
 		title = "Hoist run summary"
 		msg = summary(batch)
 	}
@@ -432,14 +438,19 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 		if !d.Rollup && e.Status != "self_update_available" {
 			title = discordStatus(e.Status)
 		}
-		if batch[0].queued && !d.Rollup {
-			title = "Queued · " + title
-		}
+
 		color := 3447003
 		if e.Status == "update_failure" {
 			color = 15158332
 		} else if e.Status == "update_success" || e.Status == "update_recovered" {
 			color = 3066993
+		}
+		if d.Rollup {
+			title = "Hoist run summary"
+			msg, color = discordSummary(batch)
+		}
+		if batch[0].queued {
+			title = "Queued · " + title
 		}
 		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
 		if d.Rollup || e.Status == "self_update_available" || e.Status == "notification_test" {
