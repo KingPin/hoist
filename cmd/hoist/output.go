@@ -535,7 +535,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	text := fmt.Sprintf("%d discovered · %d selected", summary.Discovered, summary.Selected)
 	preview := u.cfg.Mode == "dry-run" || u.cfg.Mode == "explain"
 	if preview {
-		text += fmt.Sprintf(" · %d ready to update · %d ready to notify", updates, notifications)
+		text += fmt.Sprintf(" · %d ready to update, %d ready to notify", updates, notifications)
 	} else {
 		if u.cfg.Mode != "rollback" {
 			text += fmt.Sprintf(" · %d checked", summary.Checked)
@@ -547,7 +547,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	}
 	for _, k := range strings.Fields("available unknown blocked paused outside_window constraint_blocked group_aborted minimum_age cooldown known_bad update_failed unhealthy manual_rollback peer_checked not_compose_managed") {
 		if counts[k] > 0 {
-			text += fmt.Sprintf(" · %d %s", counts[k], strings.ReplaceAll(k, "_", " "))
+			text += fmt.Sprintf(" · %d %s", counts[k], strings.ReplaceAll(k, "_", "-"))
 		}
 	}
 	if summary.LocalBuild > 0 {
