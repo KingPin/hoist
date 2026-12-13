@@ -8,6 +8,10 @@ Inspired by [pullio](https://github.com/hotio/pullio). Existing `org.hotio.pulli
 
 ## Go v2 release candidate
 
+The RC2 branch adds [CLI diagnostics and rollout policies](docs/v2-operations.md), [manual recovery and image retention](docs/recovery-v2.md), [notification controls](docs/notifications-v2.md) and [platform and release verification](docs/verification.md). Check the version of your installation before using these commands. RC1 lacks the RC2 flags.
+
+**RC2 changes the defaults.** Hoist blocks updates on already unhealthy services and retains two prior images per service for up to seven days. Daemon-wide pruning defaults to off. An explicit `PRUNE_IMAGES=true` still enables it. [Compose replica limits](docs/rolling.md) apply.
+
 The [v2 operations guide](docs/v2-operations.md) covers configuration, scheduling, recovery and downgrade. See the [migration roadmap](docs/go-migration.md) for the release checks. The candidate is opt-in. The original Bash app and its installation and configuration reference remain below for v1 users.
 
 Build with Go 1.23 or newer. The Go binary calls Docker CLI and the Compose plugin. Use a separate output path to preserve the installed version.

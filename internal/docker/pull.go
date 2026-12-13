@@ -24,8 +24,7 @@ func (c Client) inspectImage(ctx context.Context, ref, platform string) (Image, 
 	if json.Unmarshal(b, &imgs) != nil || len(imgs) != 1 || imgs[0].ID == "" {
 		return Image{}, errors.New("invalid image inspect response")
 	}
-	l := imgs[0].Config.Labels
-	return Image{imgs[0].ID, l[oci+"version"], l[oci+"revision"]}, nil
+	return metadata(imgs[0].ID, imgs[0].Config.Labels), nil
 }
 
 // Isolate credentials from other workers without changing the active Docker context.
@@ -108,28 +107,41 @@ func pulledReference(image string, output []byte) (string, error) {
 	if pinned && pin != digest {
 		return "", errors.New("pulled digest differs from image pin")
 	}
+	return digestRef(repo, digest), nil
+}
+
+func digestRef(repo, digest string) string {
 	if i := strings.LastIndexByte(repo, ':'); i > strings.LastIndexByte(repo, '/') {
 		repo = repo[:i]
 	}
-	return repo + "@" + digest, nil
+	return repo + "@" + digest
+}
+
+func registryArgs(authfile string) ([]string, func(), error) {
+	if authfile == "" {
+		return nil, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "hoist-auth-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	if err = authConfig(dir, authfile); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return []string{"--config", dir}, cleanup, nil
 }
 
 func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, error) {
 	if !s.prepared {
 		return Image{}, errors.New("pull requires preflight")
 	}
-	var args []string
-	if authfile != "" {
-		dir, err := os.MkdirTemp("", "hoist-auth-*")
-		if err != nil {
-			return Image{}, err
-		}
-		defer os.RemoveAll(dir)
-		if err = authConfig(dir, authfile); err != nil {
-			return Image{}, err
-		}
-		args = append(args, "--config", dir)
+	args, cleanup, err := registryArgs(authfile)
+	if err != nil {
+		return Image{}, err
 	}
+	defer cleanup()
 	args = append(args, "pull")
 	if s.Platform != "" {
 		args = append(args, "--platform", s.Platform)

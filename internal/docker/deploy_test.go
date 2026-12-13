@@ -165,3 +165,48 @@ func TestWaitRefusesChangedImage(t *testing.T) {
 		t.Fatalf("expected image drift, got %v", err)
 	}
 }
+
+func TestStable(t *testing.T) {
+	c := fake(t, fakeCompose)
+	ctx := context.Background()
+	s := service(t)
+	start := time.Now()
+	if err := c.Stable(ctx, s, time.Millisecond, s.Current, 25*time.Millisecond); err != nil || time.Since(start) < 25*time.Millisecond {
+		t.Fatal("early or failed stabilization", err)
+	}
+	t.Setenv("HEALTH", "unhealthy")
+	if err := c.Stable(ctx, s, time.Millisecond, s.Current, time.Second); !errors.Is(err, ErrUnhealthy) {
+		t.Fatal(err)
+	}
+	t.Setenv("HEALTH", "starting")
+	limited, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+	defer cancel()
+	if err := c.Stable(limited, s, time.Millisecond, s.Current, 10*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
+
+func TestStableRestartsWindowAfterReplicaRestart(t *testing.T) {
+	s := service(t)
+	polls := filepath.Join(s.WorkDir, "polls")
+	t.Setenv("POLLS", polls)
+	c := fake(t, `
+case "$*" in
+ "compose "*"ps --all -q web") echo aaa;;
+ "inspect aaa")
+    started=00
+    if test -f "$POLLS"; then started=01; fi
+    echo poll >> "$POLLS"
+    echo '[{"Id":"aaa","Name":"/web-1","Image":"old","Config":{"Image":"app:latest","Labels":{"com.docker.compose.project":"one","com.docker.compose.service":"web"}},"State":{"Status":"running","StartedAt":"2026-01-02T03:04:'"$started"'Z","Health":{"Status":"healthy"}}}]';;
+ *) exit 7;;
+esac`)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := c.Stable(ctx, s, time.Second, s.Current, 5*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(polls)
+	if err != nil || strings.Count(string(data), "poll") < 3 {
+		t.Fatal("restart did not reset stabilization", string(data), err)
+	}
+}

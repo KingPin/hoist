@@ -19,6 +19,10 @@ import (
 )
 
 type client interface {
+	Stable(context.Context, docker.Service, time.Duration, docker.Image, time.Duration) error
+	Local(context.Context, string) (docker.Image, error)
+	Keep(context.Context, docker.Image, string) error
+	Forget(context.Context, docker.Image, string) error
 	Discover(context.Context) ([]docker.Service, error)
 	Preflight(context.Context, *docker.Service) error
 	Pull(context.Context, docker.Service, string) (docker.Image, error)
@@ -29,8 +33,13 @@ type client interface {
 }
 
 type Result struct {
+	suppressed state.Record
+	progress   func(Progress)
 	PlanEntry
-	Recovery string
+	Recovery, VerifiedHealth string
+	Duration                 time.Duration
+	history                  state.History
+	loaded                   bool
 }
 
 func (r Result) Event() notify.Event {
@@ -38,19 +47,35 @@ func (r Result) Event() notify.Event {
 	e := notify.Event{Key: r.Key, Labels: r.Labels, Container: r.Selected[0], Image: s.Image, Service: s.Name, WorkDir: s.WorkDir,
 		OldID: s.Current.ID, OldVersion: s.Current.Version, OldRevision: s.Current.Revision,
 		NewID: r.Candidate.ID, NewVersion: r.Candidate.Version, NewRevision: r.Candidate.Revision}
-	if !r.Notify || e.NewID == "" || e.NewID == e.OldID {
+	e.Project = s.Project
+	e.Replicas = len(s.Replicas)
+	e.Duration = r.Duration
+	e.Health = r.VerifiedHealth
+	if e.Health == "" {
+		e.Health = r.Health()
+	}
+	e.Recovery = r.Recovery
+	e.Source = r.Candidate.Source
+	e.RollbackAvailable = r.Status == Updated && len(r.history.Retained) > 0 && r.history.Retained[0].ID == s.Current.ID
+	if !r.Notify {
 		return e
 	}
 	switch r.Status {
-	case "updated":
+	case NoChange:
+		if e.Health == "healthy" || e.Health == "running" {
+			e.Status = "no_change"
+		}
+	case ManualRollback:
+		e.Status = "manual_rollback"
+	case Updated:
 		e.Status = "update_success"
-	case "constraint_blocked":
+	case ConstraintBlocked:
 		e.Status = "update_blocked"
-	case "group_aborted":
+	case GroupAborted:
 		e.Status = "update_aborted"
-	case "available":
+	case Available:
 		e.Status = "update_available"
-	case "unhealthy", "update_failed", "known_bad":
+	case Unhealthy, UpdateFailed, KnownBad:
 		e.Status = "update_failure"
 	}
 	return e
@@ -90,14 +115,14 @@ func batches(rows []Result, limit int, key func(*Result) string, work func([]*Re
 	wg.Wait()
 }
 
-func validate(r *Result) error {
+func validate(r *Result, rollback bool) error {
 	if v := r.Labels["healthcheck.timeout"]; v != "" {
 		n, err := strconv.ParseUint(v, 10, 31)
 		if err != nil || n == 0 {
 			return errors.New("invalid healthcheck.timeout")
 		}
 	}
-	if cmd := r.Labels["script.update"]; cmd != "" && r.Update {
+	if cmd := r.Labels["script.update"]; cmd != "" && r.Update && !rollback {
 		args := strings.Fields(cmd)
 		if len(args) == 0 || !filepath.IsAbs(args[0]) {
 			return errors.New("update hook must be absolute")
@@ -110,19 +135,36 @@ func validate(r *Result) error {
 	return nil
 }
 
-func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
+func Run(ctx context.Context, c client, o config.Options, observers ...func(Progress)) ([]Result, error) {
 	services, err := c.Discover(ctx)
 	if err != nil {
 		return nil, err
 	}
 	plan := Plan(services, o, time.Now())
+	cfg := o.Runtime()
+	if cfg.Mode == "rollback" || cfg.Mode == "retry" {
+		plan, err = manual(plan, cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rows := make([]Result, len(plan))
 	projects := map[string]*sync.Mutex{}
+	if len(observers) > 0 {
+		n := 0
+		for _, p := range plan {
+			n += len(p.Selected)
+		}
+		observers[0](Progress{Stage: "discovered", Services: len(plan), Replicas: n})
+	}
 	for i, p := range plan {
+		if len(observers) > 0 {
+			rows[i].progress = observers[0]
+		}
 		rows[i].PlanEntry = p
 		projects[p.Service.Project] = new(sync.Mutex)
 	}
-	limit, _ := strconv.Atoi(o["PARALLEL"])
+	limit := cfg.Parallel
 	records, err := state.Pending(o["CACHE_LOCATION"])
 	if err != nil {
 		return nil, err
@@ -132,9 +174,19 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			if r.Status != "" {
 				continue
 			}
-			err := validate(r)
+			h, err := state.ReadHistory(cfg.Cache, r.Key)
+			if err != nil {
+				r.fail(err)
+				continue
+			}
+			r.history = h
+			r.loaded = true
+			r.suppressed = records[r.Key]
+			err = validate(r, cfg.Mode == "rollback")
 			if err == nil {
+				done := r.begin("preflight")
 				err = c.Preflight(ctx, &r.Service)
+				done()
 			}
 			if err != nil {
 				r.fail(err)
@@ -152,11 +204,19 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			if r.Status != "" {
 				continue
 			}
+			if cfg.Mode == "rollback" {
+				if err := r.previous(ctx, c); err != nil {
+					r.fail(err)
+				}
+				continue
+			}
 			auth := r.Labels["registry.authfile"]
 			key := [2]string{r.Service.PullKey(), auth}
 			v, ok := cache[key]
 			if !ok || key[0] == "" {
+				done := r.begin("pull")
 				v.image, v.err = c.Pull(ctx, r.Service, auth)
+				done()
 				cache[key] = v
 			}
 			if v.err != nil {
@@ -168,17 +228,27 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 				continue
 			}
 			r.Candidate = v.image
-			rec := records[r.Key]
+			rec := r.suppressed
 			switch {
 			case r.Candidate.ID == r.Service.Current.ID:
-				r.Status = "no_change"
+				r.Status = NoChange
 			case !semver.Satisfies(r.Labels["constraint"], r.Candidate.Version):
-				r.Status = "constraint_blocked"
+				r.Status = ConstraintBlocked
 			case !r.Update:
-				r.Status = "available"
+				r.Status = Available
+			case cfg.Mode == "retry" && r.Target() == cfg.Target:
+				if rec.Phase != "known_bad" || rec.Candidate != r.Candidate.ID {
+					r.fail(errors.New("retry requires a matching suppressed candidate"))
+				} else if err := r.hold(cfg, time.Now()); err != nil {
+					r.fail(err)
+				}
 			case rec.Phase == "known_bad" && rec.Candidate == r.Candidate.ID:
-				r.Status = "known_bad"
+				r.Status = KnownBad
 				r.Err = errors.New("previously unhealthy candidate suppressed")
+			default:
+				if err := r.hold(cfg, time.Now()); err != nil {
+					r.fail(err)
+				}
 			}
 		}
 	})
@@ -190,7 +260,7 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 	}, func(batch []*Result) {
 		blocked := false
 		for _, r := range batch {
-			if r.Err != nil || r.Status == "constraint_blocked" || r.Status == "paused" || r.Status == "not_compose_managed" {
+			if r.Err != nil || r.Status.blocksGroup() {
 				blocked = true
 			}
 		}
@@ -198,8 +268,12 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			if r.Status != "" {
 				continue
 			}
+			if cfg.Mode == "retry" && r.Target() != cfg.Target {
+				r.Status = PeerChecked
+				continue
+			}
 			if blocked {
-				r.Status = "group_aborted"
+				r.Status = GroupAborted
 				continue
 			}
 			lock := projects[r.Service.Project]
@@ -207,7 +281,11 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			if ctx.Err() != nil {
 				r.fail(ctx.Err())
 			} else {
-				apply(ctx, c, o, r)
+				if err := r.retention(ctx, c, cfg, true); err != nil {
+					r.fail(err)
+				} else {
+					apply(ctx, c, o, r)
+				}
 			}
 			lock.Unlock()
 			if r.Err != nil {
@@ -221,9 +299,21 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 		if r.Status == "" {
 			r.fail(errors.New("missing worker outcome"))
 		}
+		if r.loaded {
+			switch r.Status {
+			case UpdateFailed, Unhealthy, Updated, ManualRollback:
+				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
+			}
+			if r.Err == nil {
+				r.Err = r.retention(ctx, c, cfg, false)
+			}
+		}
 		if r.Err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", r.Selected[0], r.Err))
 		}
+	}
+	if cfg.Mode == "retry" && rows[0].Status != Updated {
+		errs = append(errs, fmt.Errorf("retry did not deploy: %s", rows[0].Status))
 	}
 	return rows, errors.Join(append(errs, ctx.Err())...)
 }

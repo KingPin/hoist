@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -82,7 +83,7 @@ func check(ctx context.Context, cfg map[string]string, version string, explicit,
 	link := "https://github.com/" + repo + "/releases/tag/v" + c.Version
 	var alert error
 	if newer && !explicit && c.Notified != c.Version {
-		fmt.Printf("Hoist v%s available. Run hoist --update to upgrade.\n", c.Version)
+		log.Printf("Hoist v%s available. Run hoist --update to upgrade.\n", c.Version)
 		alert = notify.Release(ctx, cfg, current, c.Version, link)
 		if alert == nil {
 			c.Notified = c.Version
@@ -110,7 +111,7 @@ func check(ctx context.Context, cfg map[string]string, version string, explicit,
 	if err := install(ctx, bin, c.Version); err != nil {
 		return errors.Join(alert, err)
 	}
-	fmt.Printf("Installed Hoist v%s\n", c.Version)
+	log.Printf("Installed Hoist v%s\n", c.Version)
 	return alert
 }
 

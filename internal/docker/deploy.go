@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +189,12 @@ func (c Client) Deploy(ctx context.Context, s Service, img Image) error {
 }
 
 func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Duration, expected Image) error {
+	return c.Stable(ctx, s, interval, expected, 0)
+}
+
+func (c Client) Stable(ctx context.Context, s Service, interval time.Duration, expected Image, window time.Duration) error {
+	var since time.Time
+	var previous map[string]time.Time
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
@@ -197,7 +204,9 @@ func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Durati
 			return err
 		}
 		ready := true
+		current := make(map[string]time.Time, len(rows))
 		for _, r := range rows {
+			current[r.ID] = r.State.StartedAt
 			if r.Image != expected.ID {
 				return fmt.Errorf("%s: %w: unexpected image during health check", r.Name, ErrDrift)
 			}
@@ -208,13 +217,24 @@ func (c Client) WaitHealthy(ctx context.Context, s Service, interval time.Durati
 				ready = false
 			}
 		}
+		delay := interval
 		if ready {
-			return nil
+			if since.IsZero() || !maps.Equal(previous, current) {
+				since = time.Now()
+			}
+			remaining := window - time.Since(since)
+			if remaining <= 0 {
+				return nil
+			}
+			delay = min(delay, remaining)
+		} else {
+			since = time.Time{}
 		}
+		previous = current
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(interval):
+		case <-time.After(delay):
 		}
 	}
 }

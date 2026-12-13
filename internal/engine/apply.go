@@ -16,23 +16,39 @@ import (
 
 func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	s := r.Service
-	dir := o["CACHE_LOCATION"]
+	cfg := o.Runtime()
+	manual := cfg.Mode == "rollback"
+	dir := cfg.Cache
 	record := state.Record{Previous: s.Current.ID, Candidate: r.Candidate.ID}
 	mark := func(phase string) error {
 		record.Phase = phase
 		return state.Save(dir, r.Key, record)
 	}
-	timeout := o.Seconds("HEALTHCHECK_TIMEOUT")
+	restore := func() error {
+		if r.suppressed.Phase != "" {
+			return state.Save(dir, r.Key, r.suppressed)
+		}
+		return mark("")
+	}
+	timeout := cfg.HealthTimeout
 	if v := r.Labels["healthcheck.timeout"]; v != "" {
 		n, _ := strconv.Atoi(v)
 		timeout = time.Duration(n) * time.Second
 	}
 	wait := func(ctx context.Context, img docker.Image) error {
-		ctx, cancel := context.WithTimeout(ctx, timeout)
+		done := r.begin("health")
+		defer done()
+		ctx, cancel := context.WithTimeout(ctx, timeout+r.policy.stable)
 		defer cancel()
-		return c.WaitHealthy(ctx, s, o.Seconds("HEALTHCHECK_INTERVAL"), img)
+		if r.policy.stable > 0 {
+			return c.Stable(ctx, s, cfg.Interval, img, r.policy.stable)
+		}
+		return c.WaitHealthy(ctx, s, cfg.Interval, img)
 	}
 	hook := strings.Fields(r.Labels["script.update"])
+	if manual {
+		hook = nil
+	}
 	abort := func(cause error, restart bool) {
 		r.fail(cause)
 		if restart {
@@ -42,19 +58,24 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 				return
 			}
 		}
-		r.Err = errors.Join(r.Err, mark(""))
+		r.Err = errors.Join(r.Err, restore())
 	}
 	if len(hook) > 0 {
 		if err := mark("hook"); err != nil {
 			r.fail(err)
 			return
 		}
-		if err := c.Stop(ctx, s); err != nil {
+		done := r.begin("stop")
+		stopErr := c.Stop(ctx, s)
+		done()
+		if err := stopErr; err != nil {
 			abort(err, false)
 			return
 		}
 		hookCtx, cancel := context.WithTimeout(ctx, o.Seconds("OPERATION_TIMEOUT"))
+		done = r.begin("hook")
 		_, err := docker.Run(hookCtx, "", r.Event().Env(), hook...)
+		done()
 		var exit *exec.ExitError
 		interrupted := hookCtx.Err() != nil || (errors.As(err, &exit) && exit.ExitCode() == -1)
 		cancel()
@@ -74,16 +95,35 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		}
 		return
 	}
+	done := r.begin("deploy")
 	err := c.Deploy(ctx, s, r.Candidate)
+	done()
 	if errors.Is(err, docker.ErrDrift) {
 		abort(err, len(hook) > 0)
 		return
 	}
-	if err == nil && config.True(r.Labels["healthcheck.wait"]) {
+	if err == nil {
+		r.VerifiedHealth = "running"
+	}
+	if err == nil && (manual || r.policy.stable > 0 || config.True(r.Labels["healthcheck.wait"])) {
 		err = wait(ctx, r.Candidate)
+		if err == nil {
+			r.VerifiedHealth = "verified"
+		} else {
+			r.VerifiedHealth = "failed"
+		}
 	}
 	if err == nil {
-		r.Status = "updated"
+		if manual {
+			r.Status = ManualRollback
+			record.Candidate = s.Current.ID
+			record.Previous = r.Candidate.ID
+			if err = mark("known_bad"); err != nil {
+				r.fail(err)
+			}
+			return
+		}
+		r.Status = Updated
 		if err = mark(""); err != nil {
 			r.fail(err)
 		}
@@ -92,17 +132,19 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	r.fail(err)
 	unhealthy := errors.Is(err, docker.ErrUnhealthy)
 	if unhealthy {
-		r.Status = "unhealthy"
+		r.Status = Unhealthy
 	}
 	rollback := r.Labels["rollback"]
 	if rollback == "" {
 		rollback = o["ROLLBACK_DEFAULT"]
 	}
-	if !config.True(rollback) || ctx.Err() != nil || errors.Is(err, docker.ErrDrift) {
+	if (!manual && !config.True(rollback)) || ctx.Err() != nil || errors.Is(err, docker.ErrDrift) {
 		return
 	}
 	if err = mark("rollback"); err == nil {
+		done = r.begin("rollback")
 		err = c.Deploy(ctx, s, s.Current)
+		done()
 		if err == nil {
 			err = wait(ctx, s.Current)
 		}
@@ -113,9 +155,9 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		return
 	}
 	r.Recovery = "rolled_back"
-	phase := ""
 	if unhealthy {
-		phase = "known_bad"
+		r.Err = errors.Join(r.Err, mark("known_bad"))
+	} else {
+		r.Err = errors.Join(r.Err, restore())
 	}
-	r.Err = errors.Join(r.Err, mark(phase))
 }

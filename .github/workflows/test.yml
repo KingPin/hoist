@@ -26,7 +26,54 @@ jobs:
       - name: Run CLI compatibility tests against Go
         run: |
           go build -o "$RUNNER_TEMP/hoist" ./cmd/hoist
-          HOIST_BIN="$RUNNER_TEMP/hoist" tests/bats/bin/bats tests/cli.bats tests/install.bats
+          HOIST_BIN="$RUNNER_TEMP/hoist" tests/bats/bin/bats tests/cli.bats tests/install.bats tests/rc2.bats
+      - name: Fuzz parsers and label precedence
+        run: |
+          for pkg in config scheduler semver engine; do
+            go test -run='^$' -fuzz='^Fuzz' -fuzztime=3s -parallel=2 "./internal/$pkg"
+          done
+      - name: Measure fleet planning
+        run: go test -run='^$' -bench='^BenchmarkFleetPlan$' -benchmem -benchtime=200ms ./internal/engine
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            target: linux/arm64
+          - runner: macos-15-intel
+            target: darwin/amd64
+          - runner: macos-15
+            target: darwin/arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify native platform and executable
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = "$TARGET"
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/hoist" ./cmd/hoist
+          "$RUNNER_TEMP/hoist" --version
+          "$RUNNER_TEMP/hoist" --check-config --config hoist.conf.example
+      - run: go test -race ./...
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - name: Test against a fresh nested Docker daemon
         run: |
           container=$(docker run -d --privileged -e DOCKER_TLS_CERTDIR= -p 127.0.0.1::2375 docker:dind)

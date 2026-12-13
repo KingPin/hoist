@@ -2,6 +2,41 @@
 
 Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
+## RC2 command guide
+
+These examples require RC2 or a build of this branch. The published RC1 has a smaller command set. Run `hoist --version` first.
+
+| Command | Behavior |
+| --- | --- |
+| `hoist --doctor` | Read-only checks for Docker and Compose, projects, state, config permissions, recovery, health and scheduling. Errors exit 1. |
+| `hoist --show-config` | Effective settings with global destinations, tokens and heartbeat URL redacted. Paths and project names can still be sensitive. |
+| `hoist --list --verbose` | Service table with running replica count, version and health, plus container IDs, ordered files, route label names and last delivered image. |
+| `hoist --explain` | Offline selection and policy reasons using local Docker data. Candidate-dependent checks remain pending. |
+| `hoist --check --json` | Contact registries to compare image config IDs using manifest metadata. No layer pulls, login, deployment, hooks, pruning or notification. Unknown comparisons exit 1. |
+| `hoist --dry-run` | Report eligible services without contacting registries or changing state. |
+| `hoist --verbose` | **Live** run with progress and operation timings. |
+| `hoist --quiet` | **Live** run reporting changes, warnings and errors. |
+
+`--json` writes one JSON document for service operations. Check the process exit code and stderr for startup failures. The `services` array uses stable status codes, durations in milliseconds and a per-service reason where available. Terminal colors are automatic. Use `NO_COLOR` or `--no-color` to disable them. File logging uses `LOG_FILE`, `LOG_FORMAT=text|json` and `LOG_LEVEL=debug|info|warn|error`. Keep the log private.
+
+For Prometheus, set `METRICS_FILE` to a dedicated path such as `/var/lib/node_exporter/textfile_collector/hoist.prom`. Create the parent directory with write permission for Hoist. Each live fleet run replaces this file atomically. The gauges cover the last run's success, duration, selected services and containers, deployments, failures and rollbacks. They are per-run values, not cumulative totals. Diagnostics do not write metrics.
+
+### Safety settings
+
+```yaml
+labels:
+  com.sumguy.hoist.update: "true"
+  com.sumguy.hoist.min_age: "24h"
+  com.sumguy.hoist.cooldown: "12h"
+  com.sumguy.hoist.healthcheck.stabilize: "30s"
+```
+
+RC2 refuses already unhealthy services by default. Set `BLOCK_UNHEALTHY=false` only if automatic replacement is intended during an outage. The duration settings above override `MIN_AGE`, `COOLDOWN` and `HEALTHCHECK_STABILIZE`. Each defaults to zero. Use hours, minutes or seconds, up to 8760 hours. Minimum age starts when Hoist first observes an eligible candidate in a live run. It cannot infer the original registry publication time. Cooldown begins at the most recent successful deployment. Stabilization checks every replica and restarts the window if a replica restarts or changes. Without a Docker health check, Hoist can verify only that it remains running.
+
+A held member blocks the rest of its update group. [Rolling deployment](rolling.md) remains unsupported. Hoist rejects rolling requests to avoid unexpected simultaneous downtime.
+
+Use [service recovery](recovery-v2.md) for `--history`, `--rollback` and `--retry`. See [notifications](notifications-v2.md) for channel policies, test sends and delivery retries. See [verification](verification.md) for native builds, fuzz tests, benchmarks, SBOMs and attestations.
+
 ## Try v2 alongside v1
 
 1. Save the current executable, config, schedule and private state. Record the Docker endpoint, project names, Compose files and environment used to create the services. Keep v1's Bash and jq dependencies available for downgrade.
@@ -61,7 +96,7 @@ The list shows running containers and the last acknowledged notification digest.
 - Preflight checks selected members of a group before making changes. A pause, constraint hold or failed check can block siblings. A failure during deployment stops subsequent changes in that group. Earlier successful changes remain in place.
 - Hoist evaluates the pulled image, deploys by image ID with an override, preserves scale and checks replica IDs and running state. It avoids rebuilding, pulling again or recreating dependencies. Set `com.sumguy.hoist.healthcheck.wait=true` to wait for every replica's health check. Without a Docker health check, running state is the best available signal. The default service deadline is 120 seconds, polled every two seconds.
 - Rollback is opt-in through `com.sumguy.hoist.rollback=true` or `ROLLBACK_DEFAULT=true`. It requires the prior image and verifies recovery. Even a successful rollback leaves the failed update visible. Image rollback cannot undo database migrations, volume changes or external side effects.
-- The default `PRUNE_IMAGES=true` can remove dangling images across the daemon, including images unrelated to a filtered run. Set it to false when retaining previous images matters.
+- In RC2, `PRUNE_IMAGES` defaults to false. Explicitly enabling it can remove dangling images across the daemon, including images unrelated to a filtered run. Check existing files when upgrading from RC1.
 
 ## Hooks and trust
 
@@ -83,7 +118,7 @@ The default cache is `/tmp/hoist-<uid>`. Temporary-directory cleanup can erase s
 
 For an interrupted hook, deployment or rollback, pause the schedule and verify that no worker or daemon operation is still changing the service. Use the exact filename in the error. Compare the stored IDs against **all** replicas, including stopped containers. Check hook logs and application data before deciding whether a migration completed. Restore or finish the service manually when needed. Only after confirming consistency and that replay is safe, move the affected record to a private backup outside the cache and repeat the preview. Never clear the entire directory to bypass a blocked service.
 
-A `known_bad` record follows a detected unhealthy candidate and verified rollback. The same candidate remains suppressed and the run reports failure. A new candidate can proceed through preflight. To retry the same image after correcting an external cause, follow the same controlled recovery procedure.
+A `known_bad` record follows a detected unhealthy candidate and verified rollback. The same candidate remains suppressed and the run reports failure. A new candidate can proceed through preflight. In RC2 use `hoist --retry project/service` after correcting the underlying cause. See [service recovery](recovery-v2.md) for manual rollback and retry safeguards.
 
 ## Delivery and release checks
 

@@ -22,6 +22,11 @@ import (
 )
 
 type Event struct {
+	Project, Health, Recovery, ReleaseURL                                                                      string
+	Source                                                                                                     string `json:"-"`
+	Replicas                                                                                                   int
+	Duration                                                                                                   time.Duration
+	RollbackAvailable                                                                                          bool
 	Key                                                                                                        string            `json:"-"`
 	Labels                                                                                                     map[string]string `json:"-"`
 	Container, Image, OldID, NewID, OldVersion, NewVersion, OldRevision, NewRevision, Service, WorkDir, Status string
@@ -95,12 +100,14 @@ func destinations(cfg, labels map[string]string) []destination {
 }
 
 type pending struct {
-	Event                     Event
-	Destination, Key, Service string
+	Event                              Event
+	Destination, Key, Service, Channel string
 }
 type journal struct {
 	Last, Digest map[string]string
 	Pending      []pending
+	Failed       map[string]bool
+	Sent         map[string]time.Time
 }
 
 func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -130,22 +137,14 @@ func Deliver(ctx context.Context, cfg map[string]string, events []Event) error {
 }
 
 func Cached(cfg map[string]string, e Event) string {
-	raw, err := os.ReadFile(filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json"))
-	var j journal
-	if err != nil || json.Unmarshal(raw, &j) != nil {
-		return ""
-	}
-	return j.Digest[hash(e.Key)]
+	digests, _ := Digests(cfg["CACHE_LOCATION"])
+	return DigestFor(digests, e.Key)
 }
 
 func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (int, error) {
 	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
-	j := journal{}
-	if raw, err := os.ReadFile(path); err == nil {
-		if json.Unmarshal(raw, &j) != nil {
-			return 0, errors.New("invalid delivery journal")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	j, err := readJournal(cfg["CACHE_LOCATION"])
+	if err != nil {
 		return 0, err
 	}
 	if j.Last == nil {
@@ -154,22 +153,26 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	if j.Digest == nil {
 		j.Digest = map[string]string{}
 	}
+	if j.Failed == nil {
+		j.Failed = map[string]bool{}
+	}
+	if j.Sent == nil {
+		j.Sent = map[string]time.Time{}
+	}
+	policy, err := parsePolicy(cfg)
+	if err != nil {
+		return 0, err
+	}
 	routes := map[string]destination{}
 	changed := false
 	for _, e := range events {
+		e.ReleaseURL = releaseLink(e)
 		for _, d := range destinations(cfg, e.Labels) {
 			k := hash([]string{e.Key, hash(d)})
 			routes[k] = d
-			if e.Status == "" {
-				continue
+			if j.enqueue(policy, d, k, e) {
+				changed = true
 			}
-			fingerprint := hash([]string{e.OldID, e.NewID, e.Status})
-			if j.Last[k] == fingerprint {
-				continue
-			}
-			j.Last[k] = fingerprint
-			j.Pending = append(j.Pending, pending{e, k, hash([]string{k, fingerprint}), hash(e.Key)})
-			changed = true
 		}
 	}
 	if changed {
@@ -188,6 +191,9 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 			errs = append(errs, fmt.Errorf("%s: notification destination unavailable", p.Event.Container))
 			continue
 		}
+		if !policy.allows(d.Channel, p.Event.Status) {
+			continue
+		}
 		group := p.Key
 		if d.Rollup {
 			group = hash(d)
@@ -198,16 +204,24 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 		groups[group] = append(groups[group], p)
 	}
 	completed := map[string]string{}
+	blocked := map[string]bool{}
 	for _, key := range order {
 		batch := groups[key]
+		if blocked[batch[0].Destination] {
+			continue
+		}
 		d := routes[batch[0].Destination]
 		if err := send(ctx, cfg, d, batch); err != nil {
+			for _, p := range batch {
+				blocked[p.Destination] = true
+			}
 			errs = append(errs, fmt.Errorf("%s: %w", d.Channel, err))
 			continue
 		}
 		sent := map[string]bool{}
 		for _, p := range batch {
 			sent[p.Key] = true
+			j.Sent[p.Destination+p.Event.Status] = time.Now().UTC()
 			completed[p.Service] = latest[p.Service]
 		}
 		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
@@ -306,7 +320,17 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 		return hook(ctx, d.Endpoint, e)
 	}
 	title := "Hoist " + strings.ReplaceAll(e.Status, "_", " ")
+	host := cfg["HOIST_HOSTNAME"]
+	if host == "" {
+		host, _ = os.Hostname()
+	}
 	msg := fmt.Sprintf("[%s] %s: %s", e.Container, title, e.Image)
+	if host != "" {
+		msg += "\nHost: " + host
+	}
+	if details := e.details(); details != "" {
+		msg += "\n" + details
+	}
 	if d.Rollup {
 		title = "Hoist run summary"
 		msg = summary(batch)
@@ -323,6 +347,21 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	switch d.Channel {
 	case "generic":
 		payload = obj{"type": e.Status, "timestamp": ts, "container": e.Container, "image": e.Image, "old_image_id": id(e.OldID), "new_image_id": id(e.NewID), "old_version": e.OldVersion, "new_version": e.NewVersion, "old_revision": e.OldRevision, "new_revision": e.NewRevision}
+		payload["host"] = host
+		for k, v := range map[string]string{"project": e.Project, "service": e.Service, "health": e.Health, "recovery": e.Recovery, "release_url": e.ReleaseURL} {
+			if v != "" {
+				payload[k] = v
+			}
+		}
+		if e.Replicas > 0 {
+			payload["replicas"] = e.Replicas
+		}
+		if e.Duration > 0 {
+			payload["duration_ms"] = e.Duration.Milliseconds()
+		}
+		if e.RollbackAvailable {
+			payload["rollback_available"] = true
+		}
 		if d.Rollup {
 			payload = obj{"type": "rollup", "timestamp": ts, "message": msg}
 		}
@@ -330,32 +369,28 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 			payload = obj{"type": e.Status, "timestamp": ts, "current_version": e.OldVersion, "new_version": e.NewVersion, "release_url": e.Image}
 		}
 	case "discord":
-		host := cfg["HOIST_HOSTNAME"]
-		if host == "" {
-			host, _ = os.Hostname()
-		}
 		color := 3447003
 		if e.Status == "update_failure" {
 			color = 15158332
-		} else if e.Status == "update_success" {
+		} else if e.Status == "update_success" || e.Status == "update_recovered" {
 			color = 3066993
 		}
 		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
-		if d.Rollup || e.Status == "self_update_available" {
+		if d.Rollup || e.Status == "self_update_available" || e.Status == "notification_test" {
 			embed["description"] = msg
 		} else {
 			fields := []obj{{"name": "Container", "value": clip(e.Container, 1024)}, {"name": "Image", "value": clip(e.Image, 1024)}, {"name": "Image ID", "value": fmt.Sprintf("%.11s → %.11s", id(e.OldID), id(e.NewID))}}
-			if e.OldVersion != "" && e.NewVersion != "" {
-				fields = append(fields, obj{"name": "Version", "value": clip(e.OldVersion+" → "+e.NewVersion, 1024)})
+			if details := e.details(); details != "" {
+				fields = append(fields, obj{"name": "Details", "value": clip(details, 1024)})
 			}
 			if e.OldRevision != "" && e.NewRevision != "" {
 				fields = append(fields, obj{"name": "Revision", "value": fmt.Sprintf("%.6s → %.6s", e.OldRevision, e.NewRevision)})
 			}
 			embed["fields"] = fields
 		}
-		payload = obj{"username": "Hoist", "embeds": []obj{embed}}
+		payload = obj{"username": "Hoist", "embeds": []obj{embed}, "allowed_mentions": obj{"parse": []string{}}}
 	case "slack":
-		payload = obj{"text": msg}
+		payload = obj{"text": msg, "mrkdwn": false, "unfurl_links": false}
 	case "telegram":
 		d.Endpoint = "https://api.telegram.org/bot" + url.PathEscape(d.Endpoint) + "/sendMessage"
 		payload = obj{"chat_id": d.Room, "text": clip(msg, 4096), "disable_web_page_preview": true}
@@ -386,7 +421,14 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 func Release(ctx context.Context, cfg map[string]string, current, version, link string) error {
 	e := Event{Status: "self_update_available", OldVersion: current, NewVersion: version, Image: link}
 	var errs []error
+	policy, err := parsePolicy(cfg)
+	if err != nil {
+		return err
+	}
 	for _, ch := range []string{"discord", "slack", "generic"} {
+		if !policy.allows(ch, e.Status) {
+			continue
+		}
 		if endpoint := cfg["GLOBAL_"+strings.ToUpper(ch)+"_WEBHOOK"]; endpoint != "" {
 			if err := send(ctx, cfg, destination{Channel: ch, Endpoint: endpoint}, []pending{{Event: e}}); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", ch, err))

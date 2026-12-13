@@ -63,6 +63,9 @@ func Save(dir, key string, r Record) error {
 	if r.Phase == "" {
 		return os.Remove(dst)
 	}
+	return write(dir, dst, r)
+}
+func write(dir, dst string, r any) error {
 	f, err := os.CreateTemp(dir, ".intent-*")
 	if err != nil {
 		return err

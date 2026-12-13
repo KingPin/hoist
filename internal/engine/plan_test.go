@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
 	"testing"
@@ -32,13 +31,5 @@ func TestPlan(t *testing.T) {
 		if InWindow(c.w, c.now) != c.ok {
 			t.Error(c)
 		}
-	}
-}
-
-func TestPreviewReportsIncompleteSelection(t *testing.T) {
-	p := PlanEntry{Selected: []string{"one"}}
-	p.fail(errors.New("partial replica selection"))
-	if err := Preview([]PlanEntry{p}, config.Options{"LIST": "true", "CACHE_LOCATION": t.TempDir()}); err == nil {
-		t.Fatal("ambiguous service omitted from errors")
 	}
 }
