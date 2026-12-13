@@ -3,14 +3,12 @@ package engine
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"strings"
 	"time"
 
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/notify"
 	"github.com/KingPin/hoist/internal/state"
 )
 
@@ -126,64 +124,4 @@ func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanE
 		}
 	}
 	return plan
-}
-
-func Preview(plan []PlanEntry, opts config.Options) error {
-	list := opts["LIST"] == "true"
-	if list {
-		fmt.Printf("%-20s %-32s %-7s %-7s %-18s %s\n", "CONTAINER", "IMAGE", "UPDATE", "NOTIFY", "POLICY", "CACHED DIGEST")
-	}
-	updates, notifications := 0, 0
-	counts := map[string]int{}
-	var errs []error
-	for _, p := range plan {
-		if p.Err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", p.Selected[0], p.Err))
-		}
-		if list {
-			var policies []string
-			for _, pair := range [][2]string{{"pause_until", "paused"}, {"constraint", "pin"}, {"group", "group"}} {
-				if v := p.Labels[pair[0]]; v != "" {
-					policies = append(policies, pair[1]+":"+v)
-				}
-			}
-			if len(policies) == 0 {
-				policies = []string{"-"}
-			}
-			yn := func(b bool) string {
-				if p.Labels["update"] == "" && p.Labels["notify"] == "" {
-					return "-"
-				}
-				if b {
-					return "yes"
-				}
-				return "no"
-			}
-			cached := strings.TrimPrefix(notify.Cached(opts, notify.Event{Key: p.Key}), "sha256:")
-			if cached == "" {
-				cached = "-"
-			}
-			for _, name := range p.Selected {
-				fmt.Printf("%-20s %-32s %-7s %-7s %-18s %s\n", name, p.Service.Image, yn(p.Update), yn(p.Notify), strings.Join(policies, ","), cached[:min(13, len(cached))])
-			}
-			continue
-		}
-		counts[p.Status]++
-
-		if p.Status != "" {
-			log.Printf("%s: %s", p.Selected[0], p.Status)
-			continue
-		}
-		log.Printf("%s: [dry-run] eligible", p.Selected[0])
-		if p.Update {
-			updates++
-		}
-		if p.Notify {
-			notifications++
-		}
-	}
-	if !list {
-		log.Printf("Run complete (dry-run): %d eligible to update, %d eligible to notify (not pulled), %d skipped, %d paused, %d not-compose-managed", updates, notifications, counts["skipped"], counts["paused"], counts["not_compose_managed"])
-	}
-	return errors.Join(errs...)
 }

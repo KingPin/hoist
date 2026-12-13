@@ -2,30 +2,45 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/KingPin/hoist/internal/notify"
-	"github.com/KingPin/hoist/internal/scheduler"
-	"github.com/KingPin/hoist/internal/selfupdate"
-	"github.com/KingPin/hoist/internal/state"
-	"io"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/docker"
 	"github.com/KingPin/hoist/internal/engine"
+	"github.com/KingPin/hoist/internal/notify"
+	"github.com/KingPin/hoist/internal/scheduler"
+	"github.com/KingPin/hoist/internal/selfupdate"
+	"github.com/KingPin/hoist/internal/state"
 )
 
-var version = "2.0.0-rc.1"
+var version = "2.0.0-rc.2"
 
 const usage = `hoist — update or notify about Compose services selected by labels
 
   --config PATH         Override HOIST_CONFIG, executable directory, /etc/hoist
   --check-config        Validate configuration and exit
+  --show-config         Show effective settings with credentials redacted
+  --doctor              Diagnose the installation without making changes
+  --explain             Explain service selection and policy gates
+  --check               Compare registry metadata without pulling layers
+  --history             List recent attempts (--only project/service)
+  --rollback PROJECT/SERVICE   Restore previous local image after confirmation
+  --retry PROJECT/SERVICE      Retry a suppressed image after confirmation
+  --force               Skip confirmation for a targeted action or self-update
+  --pending             Inspect undelivered notifications
+  --retry-notify        Retry saved deliveries via current routes
+  --test-notify [CHANNEL]      Probe configured global webhooks
+  --quiet               Only show changes and warnings
+  --json                Write machine-readable results
+  --no-color            Disable terminal colors (also NO_COLOR)
   --list, --status      Show running containers and policy
   --dry-run             Report eligibility without pulling or changing state
   --tag TAG             Select a label namespace
@@ -49,8 +64,8 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) int {
-	log.SetFlags(log.Ltime)
-	log.SetOutput(os.Stdout)
+	log.SetFlags(0)
+	log.SetOutput(os.Stderr)
 	executable, err := os.Executable()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -79,118 +94,134 @@ func run(ctx context.Context, args []string) int {
 }
 
 func execute(ctx context.Context, client docker.Client, opts config.Options) error {
-	switch opts.Runtime().Mode {
-	case "cron", "live", "list", "update", "dry-run":
-	default:
-		return fmt.Errorf("unsupported operation")
-	}
-	if _, cron := opts["CRON"]; cron {
+	cfg := opts.Runtime()
+	info, _ := os.Stdout.Stat()
+	_, disabled := os.LookupEnv("NO_COLOR")
+	u := &output{cfg: cfg, start: time.Now(), color: !cfg.NoColor && !disabled && info != nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"}
+	log.SetOutput(u)
+	defer log.SetOutput(os.Stderr)
+	switch cfg.Mode {
+	case "cron":
 		return scheduler.Run(ctx, opts)
-	}
-	explicit := opts["UPDATE"] != ""
-	if opts["LIST"] != "" || opts["DRY_RUN"] != "" {
-		if explicit {
+	case "show-config", "history", "pending", "list", "doctor", "check", "dry-run", "explain":
+		return u.inspect(ctx, client, opts)
+	case "test-notify":
+		n, err := notify.Test(ctx, opts, cfg.Target)
+		return u.delivery(n, err)
+	case "rollback", "retry":
+		if !cfg.Force {
+			if cfg.JSON || cfg.Quiet {
+				return errors.New("manual operation requires confirmation or --force")
+			}
+			fmt.Fprintf(os.Stderr, "%s %s? This changes running containers. Type yes to continue: ", cfg.Mode, cfg.Target)
+			var response string
+			if _, err := fmt.Scanln(&response); err != nil || response != "yes" {
+				return errors.New("cancelled")
+			}
+		}
+	case "update":
+		if opts["DRY_RUN"] != "" {
 			fmt.Println("[dry-run] would check for a verified release and replace the executable")
 			return nil
 		}
-		services, err := client.Discover(ctx)
-		if err != nil {
-			return err
-		}
-		return engine.Preview(engine.Plan(services, opts, time.Now()), opts)
+	case "live", "retry-notify":
+	default:
+		return errors.New("unsupported operation")
 	}
-	release, held, err := state.Acquire(opts["CACHE_LOCATION"])
+	release, held, err := state.Acquire(cfg.Cache)
 	if err != nil {
 		return err
 	}
 	if held {
-		log.Print("Another hoist run holds the lock, exiting.")
+		if cfg.Mode != "live" {
+			return errors.New("another Hoist run holds the lock")
+		}
+		if cfg.JSON {
+			return json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "locked"})
+		}
+		u.log(slog.LevelInfo, "Another Hoist run holds the lock, exiting.")
 		return nil
 	}
 	defer release()
-	if path := opts["LOG_FILE"]; path != "" {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if cfg.LogFile != "" {
+		f, err := os.OpenFile(cfg.LogFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		defer log.SetOutput(os.Stdout)
-		log.SetOutput(io.MultiWriter(os.Stdout, f))
+		u.file = logger(f, cfg)
 	}
-	err = selfupdate.Check(ctx, opts, version, explicit, opts["FORCE"] != "", opts["FORCE_UPDATE_CHECK"] != "")
-	if explicit {
-		return err
+	if cfg.Mode == "retry-notify" {
+		services, err := client.Discover(ctx)
+		if err != nil {
+			return err
+		}
+		var events []notify.Event
+		for _, p := range engine.Plan(services, opts, time.Now()) {
+			if p.Notify {
+				events = append(events, notify.Event{Key: p.Key, Labels: p.Labels})
+			}
+		}
+		n, err := notify.Retry(ctx, opts, events)
+		return u.delivery(n, err)
 	}
-	if err != nil {
-		log.Printf("Hoist release check: %v", err)
+	live := cfg.Mode == "live"
+	if live || cfg.Mode == "update" {
+		err = selfupdate.Check(ctx, opts, version, !live, cfg.Force, opts["FORCE_UPDATE_CHECK"] != "")
+		if !live {
+			return err
+		}
+		if err != nil {
+			u.log(slog.LevelWarn, "Hoist release check: "+err.Error())
+		}
+		if !engine.InWindow(opts["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
+			if cfg.JSON {
+				if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "outside_window"}); err != nil {
+					return err
+				}
+			} else {
+				u.log(slog.LevelInfo, "Outside maintenance window, skipping.")
+			}
+			return notify.Ping(ctx, opts, "")
+		}
+		if err = notify.Ping(ctx, opts, "start"); err != nil {
+			u.log(slog.LevelWarn, "Heartbeat: "+err.Error())
+		}
 	}
-	if !engine.InWindow(opts["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
-		log.Print("Outside maintenance window, skipping.")
-		return notify.Ping(ctx, opts, "")
-	}
-	if err = notify.Ping(ctx, opts, "start"); err != nil {
-		log.Printf("Heartbeat: %v", err)
-	}
-	rows, runErr := engine.Run(ctx, client, opts)
+	rows, runErr := engine.Run(ctx, client, opts, u.progress)
 	var events []notify.Event
+	views := make([]serviceView, 0, len(rows))
 	for _, r := range rows {
 		if r.Notify {
 			events = append(events, r.Event())
 		}
+		views = append(views, describe(r, cfg.Verbose))
 	}
 	n, deliveryErr := notify.DeliverCount(ctx, opts, events)
 	if deliveryErr != nil {
-		log.Printf("notify_failed: %v", deliveryErr)
+		u.log(slog.LevelWarn, "Notification failure: "+deliveryErr.Error())
 	}
-	summary(rows, n, opts)
-	if runErr == nil && config.True(opts["PRUNE_IMAGES"]) {
-		runErr = client.Prune(ctx)
+	if live {
+		if runErr == nil && cfg.Prune {
+			runErr = client.Prune(ctx)
+		}
+		if cfg.MetricsFile != "" {
+			runErr = errors.Join(runErr, metrics(cfg.MetricsFile, views, runErr == nil, time.Since(u.start)))
+		}
+		suffix := ""
+		if runErr != nil {
+			suffix = "fail"
+		}
+		if err = notify.Ping(ctx, opts, suffix); err != nil {
+			u.log(slog.LevelWarn, "Heartbeat: "+err.Error())
+		}
 	}
-	suffix := ""
-	if runErr != nil {
-		suffix = "fail"
-		log.Printf("Run failed: %v", runErr)
-	}
-	if err = notify.Ping(ctx, opts, suffix); err != nil {
-		log.Printf("Heartbeat: %v", err)
-	}
-	return runErr
+	return u.report(views, n, runErr)
 }
-
-func summary(rows []engine.Result, notified int, o config.Options) {
-	counts := map[string]int{}
-	var updated, failed []string
-	for _, r := range rows {
-		name := r.Selected[0]
-		if r.Status != "skipped" || config.True(o["VERBOSE"]) {
-			log.Printf("%s: %s", name, r.Status)
-		}
-		counts[r.Status]++
-		counts[r.Recovery]++
-		if r.Status == "updated" {
-			updated = append(updated, name)
-		}
-		if r.Err != nil {
-			failed = append(failed, name)
-		}
+func (u *output) delivery(n int, err error) error {
+	if u.cfg.JSON {
+		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(map[string]any{"delivered": n, "success": err == nil}))
 	}
-	text := fmt.Sprintf("%d updated", len(updated))
-	names := config.True(o["SUMMARY_LIST_NAMES"])
-	if names && len(updated) > 0 {
-		text += " [" + strings.Join(updated, ", ") + "]"
-	}
-	if len(failed) > 0 {
-		text += fmt.Sprintf(" (%d failed", len(failed))
-		if names {
-			text += ": " + strings.Join(failed, ", ")
-		}
-		text += ")"
-	}
-	text += fmt.Sprintf(", %d notified, %d no-change, %d skipped", notified, counts["no_change"], counts["skipped"])
-	for _, key := range strings.Fields("unhealthy rolled_back rollback_failed paused known_bad constraint_blocked group_aborted not_compose_managed") {
-		if n := counts[key]; n > 0 {
-			text += fmt.Sprintf(", %d %s", n, strings.ReplaceAll(key, "_", "-"))
-		}
-	}
-	log.Printf("Run complete: %s", text)
+	fmt.Printf("%d delivered\n", n)
+	return err
 }
