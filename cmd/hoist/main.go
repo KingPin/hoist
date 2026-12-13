@@ -85,11 +85,28 @@ func run(ctx context.Context, args []string) int {
 	default:
 		client := docker.Client{Binary: opts["DOCKER_BINARY"], Timeout: opts.Seconds("OPERATION_TIMEOUT")}
 		if err = execute(ctx, client, opts); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			cfg := opts.Runtime()
+			printFailure(err, !cfg.JSON && cfg.Mode != "list")
 			return 1
 		}
 	}
 	return 0
+}
+
+// Keep run-level errors even when individual service failures were printed.
+func printFailure(err error, rendered bool) {
+	if rendered {
+		switch e := err.(type) {
+		case engine.ServiceError:
+			return
+		case interface{ Unwrap() []error }:
+			for _, cause := range e.Unwrap() {
+				printFailure(cause, true)
+			}
+			return
+		}
+	}
+	fmt.Fprintln(os.Stderr, err)
 }
 
 func execute(ctx context.Context, client docker.Client, opts config.Options) error {

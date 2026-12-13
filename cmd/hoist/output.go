@@ -423,7 +423,11 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			msg = "\033[" + color + "m" + msg + "\033[0m"
 		}
 		if level != slog.LevelDebug || u.cfg.Verbose {
-			fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), msg)
+			out := os.Stdout
+			if level == slog.LevelError {
+				out = os.Stderr
+			}
+			fmt.Fprintf(out, "%s %s\n", time.Now().Format("15:04:05"), msg)
 		}
 	}
 	counts["skipped"] += counts["local_build"]

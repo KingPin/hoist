@@ -302,7 +302,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			}
 		}
 		if r.Err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", r.Selected[0], r.Err))
+			errs = append(errs, ServiceError{Target: r.Target(), Err: r.Err})
 		}
 	}
 	if cfg.Mode == "retry" && rows[0].Status != Updated {

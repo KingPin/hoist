@@ -166,3 +166,15 @@ setup() {
     [ "$status" = 0 ]
     jq -e 'all(.[]; .check!="rollback") and any(.[]; .check=="demo/web" and .status=="ok" and .service.auto_rollback=="disabled")' <<< "$output"
 }
+
+@test "service failures reach stderr exactly once and preserve exit status" {
+    for mode in --check --dry-run --explain --quiet; do
+        PREFLIGHT=drift run --separate-stderr "$HOIST_BIN" "$mode"
+        [ "$status" = 1 ]
+        [ "$(grep -c 'Compose image mismatch' <<<"$stderr")" = 1 ]
+        [[ "$output" != *"Compose image mismatch"* && "$stderr" == *"demo/web"* ]]
+    done
+    FAIL_PS=1 run --separate-stderr "$HOIST_BIN" --dry-run
+    [ "$status" = 1 ]
+    [[ "$stderr" == *"docker ps"* ]]
+}
