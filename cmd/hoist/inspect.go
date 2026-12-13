@@ -97,6 +97,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		return u.report([]serviceView{}, 0, err)
 	}
 	plan := engine.Plan(services, o, time.Now())
+	u.discovered = len(services)
 	stop := func() {}
 	if cfg.Mode != "list" {
 		stop = u.monitor()

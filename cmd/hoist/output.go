@@ -92,6 +92,7 @@ type output struct {
 	mu                sync.Mutex
 	terminal          io.Writer
 	active            int
+	discovered        int
 	running, slowest  []operation
 	phases            map[string]*phase
 }
@@ -125,6 +126,7 @@ func count(n int, noun string) string {
 }
 func (u *output) progress(e engine.Progress) {
 	if e.Stage == "discovered" {
+		u.discovered = e.Services
 		u.log(slog.LevelInfo, "Found "+count(e.Replicas, "container")+" across "+count(e.Services, "service"))
 		u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", u.cfg.Parallel))
 		return
