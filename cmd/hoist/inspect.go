@@ -68,6 +68,15 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if err != nil {
 			return err
 		}
+		if cfg.Verbose && len(entries) > 0 {
+			events, err := notificationRoutes(ctx, c, o)
+			if err != nil {
+				return err
+			}
+			if err := notify.ResolvePending(o, events, entries); err != nil {
+				return err
+			}
+		}
 		if cfg.JSON {
 			return jsonOut.Encode(entries)
 		}
@@ -75,7 +84,11 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			fmt.Println("No pending notifications.")
 		}
 		for _, e := range entries {
-			fmt.Println(clean(e.Container), clean(e.Channel), human(e.Status), clean(e.NewID))
+			if cfg.Verbose {
+				fmt.Println(clean(e.Container), clean(e.Channel), clean(human(e.Status)), versionOrID("", e.NewID), "·", e.Route)
+			} else {
+				fmt.Println(clean(e.Container), clean(e.Channel), clean(human(e.Status)), clean(e.NewID))
+			}
 		}
 		return nil
 	}
@@ -84,6 +97,11 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		return u.report([]serviceView{}, 0, err)
 	}
 	plan := engine.Plan(services, o, time.Now())
+	stop := func() {}
+	if cfg.Mode != "list" {
+		stop = u.monitor()
+		engine.Readiness(ctx, c, plan, cfg.Parallel, u.progress)
+	}
 	views := make([]serviceView, 0, len(plan))
 	var digests map[string]string
 	if cfg.Mode == "list" && cfg.Verbose {
@@ -91,6 +109,15 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		if err != nil {
 			return err
 		}
+	}
+	var records map[string]state.Record
+	var interrupted error
+	if cfg.Mode == "explain" || cfg.Mode == "dry-run" {
+		records, interrupted = state.Pending(cfg.Cache)
+		if errors.Is(interrupted, os.ErrNotExist) {
+			interrupted = nil
+		}
+		err = errors.Join(err, interrupted)
 	}
 	var checks []engine.Result
 	if cfg.Mode == "check" {
@@ -102,38 +129,43 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		}
 		checks = engine.Check(ctx, plan, cfg.Parallel, c.Check, u.progress)
 	}
+	stop()
 	for i, p := range plan {
 		r := engine.Result{PlanEntry: p}
 		if checks != nil {
 			r = checks[i]
 		} else if r.Status == "" {
-			r.Status = engine.Eligible
+			r.Status = engine.Ready
+			if cfg.Mode == "list" {
+				r.Status = engine.Eligible
+			}
 		}
 		if r.Err != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
 		}
 		v := describe(r, cfg.Verbose, o)
-		if cfg.Mode == "explain" && r.Status == engine.Eligible {
-			switch {
-			case r.Update && r.Notify:
-				v.Reason = "Update enabled, notifications enabled"
-			case r.Update:
-				v.Reason = "Update enabled, notifications disabled"
-			default:
-				v.Reason = "Notifications only"
+		if (cfg.Mode == "explain" || cfg.Mode == "dry-run") && r.Status == engine.Ready {
+			if cfg.Mode == "explain" {
+				switch {
+				case r.Update && r.Notify:
+					v.Reason = "Update enabled, notifications enabled"
+				case r.Update:
+					v.Reason = "Update enabled, notifications disabled"
+				default:
+					v.Reason = "Notifications only"
+				}
 			}
 			if !engine.InWindow(o["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
 				v.Status = engine.OutsideWindow
 				v.Reason = "outside the maintenance window"
 			}
-			rec, e := state.Load(cfg.Cache, p.Key)
-			if e != nil {
-				return e
+			if interrupted != nil {
+				v.Status = engine.Blocked
+				v.Reason = "Recovery check failed. Run hoist --doctor"
+			} else if rec := records[p.Key]; rec.Phase != "" {
+				v.Reason = strings.TrimPrefix(v.Reason+". Recovery state is "+human(rec.Phase), ". ")
 			}
-			if rec.Phase != "" {
-				v.Reason += ". Recovery state is " + human(rec.Phase)
-			}
-			if r.Update {
+			if cfg.Mode == "explain" && r.Update && v.Status == engine.Ready {
 				v.Reason += ". Candidate and group checks require a live run."
 			}
 		}

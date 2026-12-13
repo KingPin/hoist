@@ -142,11 +142,36 @@ func Cached(cfg map[string]string, e Event) string {
 }
 
 func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (int, error) {
+	r, err := DeliverReport(ctx, cfg, events)
+	return r.Notified, err
+}
+
+// Delivered and Pending count individual channel events. Notified counts
+// services whose last outstanding event was acknowledged during this run.
+type Report struct {
+	Delivered   int      `json:"delivered"`
+	Pending     int      `json:"pending"`
+	Failed      int      `json:"failed"`
+	Notified    int      `json:"notified"`
+	RateLimited []string `json:"rate_limited"`
+}
+
+// RC3 included rollup in its fingerprint. Accept either presentation only
+// for the same service, recipient and credentials.
+func routeKeys(key string, d destination) (string, string) {
+	current := hash([]string{key, hash(d)})
+	d.Rollup = !d.Rollup
+	return current, hash([]string{key, hash(d)})
+}
+
+func DeliverReport(ctx context.Context, cfg map[string]string, events []Event) (Report, error) {
+	report := Report{RateLimited: []string{}}
 	path := filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json")
 	j, err := readJournal(cfg["CACHE_LOCATION"])
 	if err != nil {
-		return 0, err
+		return report, err
 	}
+	report.Pending = len(j.Pending)
 	if j.Last == nil {
 		j.Last = map[string]string{}
 	}
@@ -161,15 +186,18 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	}
 	policy, err := parsePolicy(cfg)
 	if err != nil {
-		return 0, err
+		return report, err
 	}
 	routes := map[string]destination{}
 	changed := false
 	for _, e := range events {
 		e.ReleaseURL = releaseLink(e)
 		for _, d := range destinations(cfg, e.Labels) {
-			k := hash([]string{e.Key, hash(d)})
-			routes[k] = d
+			k, other := routeKeys(e.Key, d)
+			routes[k], routes[other] = d, d
+			if j.Last[k] == "" && !j.Failed[k] && (j.Last[other] != "" || j.Failed[other]) {
+				k = other
+			}
 			if j.enqueue(policy, d, k, e) {
 				changed = true
 			}
@@ -177,9 +205,10 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	}
 	if changed {
 		if err := j.save(path); err != nil {
-			return 0, err
+			return report, err
 		}
 	}
+	report.Pending = len(j.Pending)
 	groups := map[string][]pending{}
 	var order []string
 	latest := map[string]string{}
@@ -188,6 +217,7 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 		latest[p.Service] = p.Event.NewID
 		d, ok := routes[p.Destination]
 		if !ok {
+			report.Failed++
 			errs = append(errs, fmt.Errorf("%s: notification destination unavailable", p.Event.Container))
 			continue
 		}
@@ -205,13 +235,29 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 	}
 	completed := map[string]string{}
 	blocked := map[string]bool{}
+	var discord discordLimits
+	throttled := map[string]bool{}
 	for _, key := range order {
 		batch := groups[key]
 		if blocked[batch[0].Destination] {
 			continue
 		}
 		d := routes[batch[0].Destination]
-		if err := send(ctx, cfg, d, batch); err != nil {
+		if d.Channel == "discord" && throttled[d.Endpoint] {
+			continue
+		}
+		err := send(ctx, cfg, d, batch, &discord)
+		if discord.limited && len(report.RateLimited) == 0 {
+			report.RateLimited = append(report.RateLimited, "discord")
+		}
+		if err != nil {
+			report.Failed += len(batch)
+			if errors.Is(err, errLimited) {
+				throttled[d.Endpoint] = true
+				if len(throttled) > 1 {
+					continue
+				}
+			}
 			for _, p := range batch {
 				blocked[p.Destination] = true
 			}
@@ -226,8 +272,10 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 		}
 		j.Pending = slices.DeleteFunc(j.Pending, func(p pending) bool { return sent[p.Key] })
 		if err := j.save(path); err != nil {
-			return 0, err
+			return report, err
 		}
+		report.Delivered += len(batch)
+		report.Pending = len(j.Pending)
 	}
 	for _, p := range j.Pending {
 		delete(completed, p.Service)
@@ -237,25 +285,32 @@ func DeliverCount(ctx context.Context, cfg map[string]string, events []Event) (i
 			j.Digest[k] = v
 		}
 		if err := j.save(path); err != nil {
-			return 0, err
+			return report, err
 		}
 	}
-	return len(completed), errors.Join(errs...)
+	report.Notified = len(completed)
+	return report, errors.Join(errs...)
 }
 
-func request(ctx context.Context, seconds int, method, endpoint string, body []byte, headers http.Header) error {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
-	if err != nil || req.URL.Host == "" || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
-		return errors.New("invalid HTTP endpoint")
-	}
-	if headers != nil {
-		req.Header = headers
-	}
-	req.Header.Set("User-Agent", "Hoist")
+func request(ctx context.Context, seconds int, method, endpoint string, body []byte, headers http.Header, limits *discordLimits) error {
 	client := http.Client{Timeout: time.Duration(seconds) * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := limits.do(ctx, endpoint, func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
+		if err != nil || req.URL.Host == "" || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
+			return nil, errors.New("invalid HTTP endpoint")
+		}
+		if headers != nil {
+			req.Header = headers
+		}
+		req.Header.Set("User-Agent", "Hoist")
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, errors.New("request failed")
+		}
+		return resp, nil
+	})
 	if err != nil {
-		return errors.New("request failed")
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -271,7 +326,7 @@ func Ping(ctx context.Context, cfg map[string]string, suffix string) error {
 	if suffix != "" {
 		endpoint = strings.TrimRight(endpoint, "/") + "/" + suffix
 	}
-	return request(ctx, 10, "GET", endpoint, nil, nil)
+	return request(ctx, 10, "GET", endpoint, nil, nil, nil)
 }
 func clip(s string, limit int) string {
 	for i, r := range s {
@@ -308,7 +363,7 @@ func hook(ctx context.Context, command string, e Event) error {
 	}
 	return nil
 }
-func send(ctx context.Context, cfg map[string]string, d destination, batch []pending) error {
+func send(ctx context.Context, cfg map[string]string, d destination, batch []pending, limits *discordLimits) error {
 	e := batch[0].Event
 	timeout, _ := strconv.Atoi(cfg["CURL_TIMEOUT"])
 	if timeout <= 0 {
@@ -414,7 +469,10 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	if payload != nil {
 		body, _ = json.Marshal(payload)
 	}
-	return request(ctx, timeout, method, d.Endpoint, body, headers)
+	if d.Channel != "discord" {
+		limits = nil
+	}
+	return request(ctx, timeout, method, d.Endpoint, body, headers, limits)
 }
 
 // Release uses the three global channels supported by v1 update checks.
@@ -430,7 +488,7 @@ func Release(ctx context.Context, cfg map[string]string, current, version, link 
 			continue
 		}
 		if endpoint := cfg["GLOBAL_"+strings.ToUpper(ch)+"_WEBHOOK"]; endpoint != "" {
-			if err := send(ctx, cfg, destination{Channel: ch, Endpoint: endpoint}, []pending{{Event: e}}); err != nil {
+			if err := send(ctx, cfg, destination{Channel: ch, Endpoint: endpoint}, []pending{{Event: e}}, &discordLimits{}); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", ch, err))
 			}
 		}

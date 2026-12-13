@@ -152,7 +152,11 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 	for _, s := range services {
 		total += len(s.Replicas)
 	}
-	for _, p := range engine.Plan(services, o, time.Now()) {
+	plan := engine.Plan(services, o, time.Now())
+	if d.Compose != "" {
+		engine.Readiness(ctx, client, plan, o.Runtime().Parallel)
+	}
+	for _, p := range plan {
 		if !p.Update && !p.Notify {
 			continue
 		}
@@ -166,19 +170,24 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		status := "ok"
 		var notes []string
 		switch {
-		case p.Err != nil:
-			status = "error"
-			notes = append(notes, p.Err.Error())
+		case p.Status == engine.LocalBuild:
+			row.Preflight = "local build"
+			row.Rollback = "-"
+		case p.Status == engine.Blocked || p.Err != nil:
+			status = "warning"
+			row.Preflight = "blocked"
+			if p.Err != nil {
+				notes = append(notes, p.Err.Error())
+			}
+		case p.Status != "":
+			row.Preflight = human(string(p.Status))
+			if p.Status == engine.GroupAborted {
+				status = "warning"
+			}
 		case d.Compose == "":
 			status = "warning"
 		default:
-			if err := client.Preflight(ctx, &p.Service); err != nil {
-				status = "warning"
-				notes = append(notes, err.Error())
-				row.Preflight = "failed"
-			} else {
-				row.Preflight = "passed"
-			}
+			row.Preflight = "passed"
 		}
 		if cacheReady {
 			if _, err := state.ReadHistory(dir, p.Key); err != nil {
@@ -206,7 +215,7 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 				row.Health = fmt.Sprintf("%s (%d missing)", row.Health, missing)
 			}
 		}
-		if p.Update {
+		if p.Update && p.Status != engine.LocalBuild {
 			rollback := p.Labels["rollback"]
 			if rollback == "" {
 				rollback = o["ROLLBACK_DEFAULT"]
@@ -274,8 +283,36 @@ func scheduleStatus(ctx context.Context) []Finding {
 		}
 		return findings
 	}
-	if st, err := os.Stat("/etc/cron.d/hoist"); err == nil && st.Mode().IsRegular() {
-		findings = append(findings, Finding{Check: "schedule", Status: "ok", Detail: "/etc/cron.d/hoist present"})
+	return linuxSchedules(ctx, "/etc/cron.d/hoist")
+}
+
+func linuxSchedules(ctx context.Context, cron string) []Finding {
+	var findings []Finding
+	schedules := 0
+	if st, err := os.Lstat(cron); err == nil && st.Mode().IsRegular() {
+		data, err := os.ReadFile(cron)
+		if err != nil {
+			findings = append(findings, Finding{Check: "schedule", Status: "warning", Detail: "cannot read " + cron})
+		} else {
+			for _, line := range strings.Split(string(data), "\n") {
+				f := strings.Fields(line)
+				if len(f) == 0 || strings.HasPrefix(f[0], "#") || strings.Contains(f[0], "=") {
+					continue
+				}
+				cmd := 6
+				if strings.HasPrefix(f[0], "@") {
+					cmd = 2
+				}
+				if len(f) > cmd && filepath.Base(strings.Trim(f[cmd], "'\"")) == "hoist" {
+					schedules++
+				}
+			}
+			if schedules > 0 {
+				findings = append(findings, Finding{Check: "schedule", Status: "ok", Detail: cron + " · " + count(schedules, "Hoist job")})
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		findings = append(findings, Finding{Check: "schedule", Status: "warning", Detail: "cannot verify " + cron})
 	}
 	for _, scope := range []string{"system", "user"} {
 		out, err := exec.CommandContext(ctx, "systemctl", "--"+scope, "show", "hoist.timer", "--property=LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime").Output()
@@ -290,6 +327,9 @@ func scheduleStatus(ctx context.Context) []Finding {
 		if fields["LoadState"] == "not-found" || fields["ActiveState"] == "" {
 			continue
 		}
+		if fields["ActiveState"] == "active" {
+			schedules++
+		}
 		status := "ok"
 		if fields["ActiveState"] != "active" || fields["UnitFileState"] != "enabled" {
 			status = "warning"
@@ -299,6 +339,9 @@ func scheduleStatus(ctx context.Context) []Finding {
 			detail += ", next " + next
 		}
 		findings = append(findings, Finding{Check: "schedule", Status: status, Detail: detail})
+	}
+	if schedules > 1 {
+		findings = append(findings, Finding{Check: "schedule", Status: "warning", Detail: fmt.Sprintf("%d possible Hoist schedules, check for duplicate runs", schedules)})
 	}
 	return findings
 }

@@ -10,10 +10,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
 
+var ErrLocalBuild = errors.New("locally built image without an explicit registry reference")
 var ErrDrift = errors.New("project changed or cannot be verified")
 var ErrUnhealthy = errors.New("replica exited or unhealthy")
 
@@ -41,6 +43,17 @@ func (c Client) compose(ctx context.Context, s Service, img string, cmd ...strin
 	return c.command(ctx, s.WorkDir, stdin, append(args, cmd...)...)
 }
 
+// Do not echo malformed config, credentials or arbitrary label values in history.
+var printableImage = regexp.MustCompile(`^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9._/-]+(:[a-zA-Z0-9._-]+)?(@sha256:[0-9a-f]{64})?$`)
+var configHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func imageDescription(ref string) string {
+	if len(ref) > 512 || !printableImage.MatchString(ref) {
+		return "[redacted]"
+	}
+	return ref
+}
+
 func (c Client) checkConfig(ctx context.Context, s Service) error {
 	img := ""
 	if s.Labels[original] != "" {
@@ -51,8 +64,18 @@ func (c Client) checkConfig(ctx context.Context, s Service) error {
 		return err
 	}
 	parts := strings.Fields(string(b))
-	if len(parts) != 2 || parts[0] != s.Name || parts[1] != s.Labels[compose+"config-hash"] {
-		return errors.New("Compose configuration changed or cannot be reproduced")
+	if len(parts) != 2 || parts[0] != s.Name {
+		return errors.New("Compose did not return the expected service configuration hash")
+	}
+	running := s.Labels[compose+"config-hash"]
+	if running == "" {
+		return errors.New("running container has no Compose configuration hash")
+	}
+	if parts[1] != running {
+		if configHash.MatchString(parts[1]) && configHash.MatchString(running) {
+			return fmt.Errorf("Compose configuration hash mismatch (running %.12s, resolved %.12s), check files, environment and Compose version", running, parts[1])
+		}
+		return errors.New("Compose configuration hash mismatch, check files, environment and Compose version")
 	}
 	return nil
 }
@@ -79,12 +102,28 @@ func (c Client) Preflight(ctx context.Context, s *Service) error {
 		return err
 	}
 	var config struct {
-		Services map[string]struct{ Image, Platform string }
+		Services map[string]struct {
+			Image, Platform string
+			Build           *struct{}
+		}
 	}
-	if json.Unmarshal(b, &config) != nil || config.Services[s.Name].Image != s.Image {
-		return errors.New("resolved Compose image does not match running configuration")
+	if json.Unmarshal(b, &config) != nil {
+		return errors.New("invalid Compose configuration response")
 	}
-	s.Platform = config.Services[s.Name].Platform
+	svc, ok := config.Services[s.Name]
+	if !ok {
+		return errors.New("service absent from resolved Compose configuration, check files and profiles")
+	}
+	if svc.Image == "" {
+		if svc.Build != nil {
+			return ErrLocalBuild
+		}
+		return errors.New("resolved Compose service has no image or build")
+	}
+	if svc.Image != s.Image {
+		return fmt.Errorf("Compose image mismatch (tracked %s, resolved %s), check files and environment", imageDescription(s.Image), imageDescription(svc.Image))
+	}
+	s.Platform = svc.Platform
 	if err = c.checkConfig(ctx, *s); err != nil {
 		return err
 	}

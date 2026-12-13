@@ -185,3 +185,21 @@ func TestDoctorRecoveryReadiness(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestDuplicateSchedules(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n[ \"$1\" = --system ] || exit 1\necho ActiveState=active\necho UnitFileState=enabled\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cron := filepath.Join(dir, "hoist")
+	for _, line := range []string{"# 0 6 * * * root /usr/local/bin/hoist", "0 6 * * * root echo hoist", "0 6 * * * root /usr/local/bin/hoist", "@daily root '/usr/bin/hoist' --tag private"} {
+		if err := os.WriteFile(cron, []byte(line), 0600); err != nil {
+			t.Fatal(err)
+		}
+		text := fmt.Sprint(linuxSchedules(context.Background(), cron))
+		if strings.Contains(text, "duplicate") != (!strings.HasPrefix(line, "#") && strings.Contains(line, "bin/hoist")) || strings.Contains(text, "private") {
+			t.Fatal(line, text)
+		}
+	}
+}

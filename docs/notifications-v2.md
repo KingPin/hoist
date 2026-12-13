@@ -40,12 +40,29 @@ hoist --pending --json
 hoist --retry-notify
 ```
 
+`hoist --pending --verbose` compares queued routes with current service labels, destinations and policies. It shows matched, matched (rollup), disabled or unavailable without sending anything or modifying the journal. A match confirms routing only.
+
 Inspection reports the container, channel, event type and new image ID without printing webhook URLs or tokens. A message queued by RC1 can show an unknown channel. Explicit retry resolves routes using current settings and service labels. It creates no new update events. Retrying a queued script runs the configured notification hook again, so make it idempotent.
 
 Hoist stores pending messages in `delivery-v2.json` under `CACHE_LOCATION`. Keep that directory private and persistent. A failed recipient does not cause successful recipients to receive duplicates on the next run. A crash between remote acceptance and local acknowledgement can still repeat a delivery. Failures block later messages on the same route during that attempt, so a recovery cannot overtake a failed alert.
 
-Changing an endpoint, credentials or rollup mode can strand pending messages. Hoist reports a missing destination and keeps messages bound to the original recipient. Restore the matching route only if it is still trusted. Disabled policies leave matching messages in the journal until allowed again.
+Switching rollup mode in RC4 preserves queued messages when the service, endpoint, credentials and room still match. Changing the recipient or credentials can strand pending messages. Hoist reports a missing destination and keeps messages bound to the original recipient. Restore the matching route only if it is still trusted. Disabled policies leave matching messages in the journal until allowed again.
 
 ## Message details
 
 Individual service notifications include project, service, versions, replica count, health, duration and recovery details when available. The generic webhook keeps its existing image fields and adds optional `host`, `project`, `service`, `replicas`, `health`, `duration_ms`, `recovery`, `rollback_available` and `release_url` fields. Consumers should accept additional fields and the new event types `notification_test` and `update_recovered`. Hoist links to the GitHub releases index only when the OCI source matches the GitHub owner and repository of a `ghcr.io/owner/repository` image. It does not infer a release tag from a version string.
+
+## Discord delivery and rate limits
+
+RC4 shares a Discord webhook's pacing across services in the same delivery pass. It honors [Discord retry and reset delays](https://docs.discord.com/developers/topics/rate-limits), including global limits. An HTTP 429 allows two retries. Without a usable delay the retries wait one and two seconds. The entire pass has 30 seconds of waiting time in addition to HTTP request timeouts. If the requested delay exceeds the budget or the retries fail, outstanding events stay queued. No other delivery error triggers an immediate retry.
+
+For larger fleets using one trusted global Discord webhook, these settings combine messages into a summary. Very large summaries include a count of additional events.
+
+```ini
+WEBHOOK_ROLLUP=true
+WEBHOOK_ROLLUP_CHANNELS=discord
+```
+
+`delivered` and `pending` count individual channel events, including those represented in a summary. `notified` counts services with at least one delivery in this pass and no remaining queued events. `rate_limited` includes channels that encountered throttling even when their retries succeeded.
+
+Failed events are a subset of pending events. The `failed` count includes unavailable routes and batches that returned an error during this pass. Events held behind a failed batch or disabled by policy remain pending.

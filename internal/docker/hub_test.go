@@ -16,7 +16,7 @@ type hubTransport func(*http.Request) (*http.Response, error)
 
 func (f hubTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestHubCheck(t *testing.T) {
+func TestAnonymousCheck(t *testing.T) {
 	oldID := "sha256:" + strings.Repeat("a", 64)
 	newID := "sha256:" + strings.Repeat("b", 64)
 	child := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":"%s"}}`, newID)
@@ -42,6 +42,7 @@ esac`)
 	t.Cleanup(func() { http.DefaultTransport = original })
 	mode := "ok"
 	calls := 0
+	authHost, registry, scope, imageTag := "auth.docker.io", "registry-1.docker.io", "demo/app", "latest"
 	http.DefaultTransport = hubTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.URL.Scheme != "https" {
@@ -52,12 +53,19 @@ esac`)
 		}
 		var body string
 		switch req.URL.Host + req.URL.Path {
-		case "auth.docker.io/token":
-			if req.URL.Query().Get("scope") != "repository:demo/app:pull" || req.Header.Get("Authorization") != "" {
+		case authHost + "/token":
+			if mode == "denied" {
+				return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+			}
+			service := "registry.docker.io"
+			if authHost == "ghcr.io" {
+				service = "ghcr.io"
+			}
+			if req.URL.Query().Get("service") != service || req.URL.Query().Get("scope") != "repository:"+scope+":pull" || req.Header.Get("Authorization") != "" {
 				t.Fatal("unexpected auth scope or credentials")
 			}
 			body = `{"token":"temporary"}`
-		case "registry-1.docker.io/v2/demo/app/manifests/latest":
+		case registry + "/v2/" + scope + "/manifests/" + imageTag:
 			if req.Header.Get("Authorization") != "Bearer temporary" {
 				t.Fatal("wrong bearer token")
 			}
@@ -65,7 +73,7 @@ esac`)
 				return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{"https://other.invalid/"}}, Body: http.NoBody}, nil
 			}
 			body = fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64","variant":"v8"},"digest":"%s"}]}`, digest)
-		case "registry-1.docker.io/v2/demo/app/manifests/" + digest:
+		case registry + "/v2/" + scope + "/manifests/" + digest:
 			body = child
 			if mode == "mismatch" {
 				body += " "
@@ -90,8 +98,22 @@ esac`)
 	for _, mode = range []string{"mismatch", "redirect"} {
 		check("docker.io/demo/app:latest", oldID, "Docker Hub HTTPS,Docker CLI")
 	}
+	authHost, registry, scope, imageTag = "ghcr.io", "ghcr.io", "org/nested/app", "v1.2.3"
+	const ghcr = "ghcr.io/org/nested/app:v1.2.3"
+	mode, calls = "ok", 0
+	check(ghcr, newID, "GHCR HTTPS")
+	if calls != 3 {
+		t.Fatalf("GHCR made %d requests", calls)
+	}
+	for _, mode = range []string{"denied", "redirect", "mismatch"} {
+		check(ghcr, oldID, "GHCR HTTPS,Docker CLI")
+	}
 	calls = 0
-	for _, ref := range []string{"private:5000/app", "localhost/app", "ghcr.io/org/app", "demo/app@" + digest, "other.io/app", "nested/path/repo"} {
+	for _, ref := range []string{
+		"private:5000/app", "localhost/app", "demo/app@" + digest, "other.io/app", "nested/path/repo",
+		"ghcr.io/org/app@" + digest, "ghcr.io/org/../app", "ghcr.io.evil/org/app",
+		"ghcr.io:5000/org/app", "ghcr.io/app", "ghcr.io/org/app?abc",
+	} {
 		check(ref, oldID, "Docker CLI")
 	}
 	t.Setenv("MIRRORS", "1")
@@ -104,6 +126,7 @@ esac`)
 		t.Fatal(err)
 	}
 	check("demo/app", oldID, "Docker CLI")
+	check(ghcr, oldID, "Docker CLI")
 	if calls != 0 {
 		t.Fatalf("%d unexpected HTTPS requests", calls)
 	}

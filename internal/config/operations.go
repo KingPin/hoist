@@ -14,7 +14,7 @@ import (
 // preserves the text representation for config display and legacy adapters.
 type Runtime struct {
 	Mode, Target, Cache, MetricsFile, LogFile, LogFormat, LogLevel string
-	Parallel, Keep, RetentionDays                                  int
+	Parallel, PullParallel, DeployParallel, Keep, RetentionDays    int
 	Quiet, JSON, Verbose, NoColor, Prune, BlockUnhealthy, Force    bool
 	MinAge, Cooldown, Stabilize, Timeout, HealthTimeout, Interval  time.Duration
 }
@@ -22,8 +22,15 @@ type Runtime struct {
 func (o Options) Runtime() Runtime {
 	n := func(k string) int { v, _ := strconv.Atoi(o[k]); return v }
 	d := func(k string) time.Duration { v, _ := time.ParseDuration(o[k]); return v }
+	limit := max(1, n("PARALLEL"))
+	capFor := func(key string) int {
+		if v := n(key); v > 0 {
+			return min(v, limit)
+		}
+		return limit
+	}
 	r := Runtime{Mode: "live", Cache: o["CACHE_LOCATION"], MetricsFile: o["METRICS_FILE"], LogFile: o["LOG_FILE"], LogFormat: o["LOG_FORMAT"], LogLevel: o["LOG_LEVEL"],
-		Parallel: max(1, n("PARALLEL")), Keep: n("KEEP_PREVIOUS_IMAGES"), RetentionDays: n("IMAGE_RETENTION_DAYS"),
+		Parallel: limit, PullParallel: capFor("PULL_PARALLEL"), DeployParallel: capFor("DEPLOY_PARALLEL"), Keep: n("KEEP_PREVIOUS_IMAGES"), RetentionDays: n("IMAGE_RETENTION_DAYS"),
 		Quiet: True(o["QUIET"]), JSON: True(o["JSON"]), Verbose: True(o["VERBOSE"]), NoColor: True(o["NO_COLOR"]), Prune: True(o["PRUNE_IMAGES"]), BlockUnhealthy: True(o["BLOCK_UNHEALTHY"]), Force: True(o["FORCE"]),
 		MinAge: d("MIN_AGE"), Cooldown: d("COOLDOWN"), Stabilize: d("HEALTHCHECK_STABILIZE"), Timeout: o.Seconds("OPERATION_TIMEOUT"), HealthTimeout: o.Seconds("HEALTHCHECK_TIMEOUT"), Interval: o.Seconds("HEALTHCHECK_INTERVAL")}
 	for _, k := range modes {

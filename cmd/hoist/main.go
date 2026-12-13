@@ -20,7 +20,7 @@ import (
 	"github.com/KingPin/hoist/internal/selfupdate"
 )
 
-var version = "2.0.0-rc.3"
+var version = "2.0.0-rc.4"
 
 const usage = `hoist — update or notify about Compose services selected by labels
 
@@ -155,18 +155,19 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		u.file = logger(f, cfg)
 	}
 	if cfg.Mode == "retry-notify" {
-		services, err := client.Discover(ctx)
+		events, err := notificationRoutes(ctx, client, opts)
 		if err != nil {
 			return err
 		}
-		var events []notify.Event
-		for _, p := range engine.Plan(services, opts, time.Now()) {
-			if p.Notify {
-				events = append(events, notify.Event{Key: p.Key, Labels: p.Labels})
-			}
+		r, err := notify.RetryReport(ctx, opts, events)
+		if cfg.JSON {
+			return errors.Join(err, json.NewEncoder(os.Stdout).Encode(struct {
+				notify.Report
+				Success bool `json:"success"`
+			}{r, err == nil}))
 		}
-		n, err := notify.Retry(ctx, opts, events)
-		return u.delivery(n, err)
+		fmt.Println(deliverySummary(r))
+		return err
 	}
 	live := cfg.Mode == "live"
 	if live || cfg.Mode == "update" {
@@ -191,6 +192,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			u.log(slog.LevelWarn, "Heartbeat: "+err.Error())
 		}
 	}
+	stop := u.monitor()
 	rows, runErr := engine.Run(ctx, client, opts, u.progress)
 	var events []notify.Event
 	views := make([]serviceView, 0, len(rows))
@@ -200,7 +202,11 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		}
 		views = append(views, describe(r, cfg.Verbose, opts))
 	}
-	n, deliveryErr := notify.DeliverCount(ctx, opts, events)
+	u.activity(engine.Progress{Stage: "notify"})
+	report, deliveryErr := notify.DeliverReport(ctx, opts, events)
+	u.activity(engine.Progress{Stage: "notify", Elapsed: 1})
+	stop()
+	u.notifications = &report
 	if deliveryErr != nil {
 		u.log(slog.LevelWarn, "Notification failure: "+deliveryErr.Error())
 	}
@@ -219,7 +225,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			u.log(slog.LevelWarn, "Heartbeat: "+err.Error())
 		}
 	}
-	return u.report(views, n, runErr)
+	return u.report(views, report.Notified, runErr)
 }
 func (u *output) delivery(n int, err error) error {
 	if u.cfg.JSON {
@@ -227,4 +233,18 @@ func (u *output) delivery(n int, err error) error {
 	}
 	fmt.Printf("%d delivered\n", n)
 	return err
+}
+
+func notificationRoutes(ctx context.Context, client docker.Client, opts config.Options) ([]notify.Event, error) {
+	services, err := client.Discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var events []notify.Event
+	for _, p := range engine.Plan(services, opts, time.Now()) {
+		if p.Notify {
+			events = append(events, notify.Event{Key: p.Key, Labels: p.Labels})
+		}
+	}
+	return events, nil
 }

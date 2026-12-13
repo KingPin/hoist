@@ -16,7 +16,7 @@ setup() {
         touch "$HOME/up"
     done
     grep -qx 'manifest inspect test:latest' "$HOME/calls"
-    run grep -Ev '^(ps|inspect|manifest inspect|image inspect) ' "$HOME/calls"
+    run grep -Ev '^(ps|inspect|manifest inspect|image inspect|compose .* (config|ps)) ' "$HOME/calls"
     [ "$status" -eq 1 ]
 }
 
@@ -100,7 +100,7 @@ setup() {
     [[ "$output" == *"running 1.2.2"* ]]
     run "$HOIST_BIN" --check --verbose --json
     [ "$status" = 0 ]
-    jq -e '.services[0].image_id | length == 71' <<<"$output"
+    jq -e '(.services[0].image_id | length == 71) and (.phase_ms | has("check") and has("preflight"))' <<<"$output"
     for pass in 1 2; do
         run "$HOIST_BIN" --doctor
         [ "$status" = 0 ]
@@ -108,4 +108,42 @@ setup() {
     done
     [ ! -e "$HOME/cache" ]
     [ ! -e "$HOME/up" ]
+}
+
+@test "live and retry JSON distinguish acknowledged events from services" {
+    touch "$HOME/up"
+    run "$HOIST_BIN" --json
+    [ "$status" -eq 0 ]
+    jq -e '.notified == 0 and .notifications == {delivered:0,pending:0,failed:0,notified:0,rate_limited:[]}' <<<"$output"
+    run "$HOIST_BIN" --retry-notify --json
+    [ "$status" -eq 0 ]
+    jq -e '.success and .delivered == 0 and .pending == 0' <<<"$output"
+}
+
+@test "RC4 preflight differentiates local builds and drift before any registry calls" {
+    for mode in --explain --check --dry-run; do
+        PREFLIGHT=local run "$HOIST_BIN" "$mode" --json
+        [ "$status" = 0 ]
+        jq -e '.services[0].status == "local_build"' <<<"$output"
+        PREFLIGHT=drift run "$HOIST_BIN" "$mode"
+        [ "$status" = 1 ]
+        [[ "$output" == *"Blocked"* && "$output" == *"tracked test:latest, resolved changed:v2"* ]]
+    done
+    PREFLIGHT=local run "$HOIST_BIN" --doctor
+    [[ "$output" == *"local build"* ]]
+    PREFLIGHT=drift run "$HOIST_BIN" --doctor
+    [[ "$output" == *"blocked"* && "$output" == *"changed:v2"* ]]
+    [ ! -e "$HOME/cache" ]
+    run grep -E '^(pull |manifest |.* up -d)' "$HOME/calls"
+    [ "$status" = 1 ]
+}
+
+@test "an interruption on a stopped service also blocks previews of running peers" {
+    mkdir -m 700 "$HOME/cache"
+    echo '{"Phase":"deploy","Candidate":"new"}' >"$HOME/cache/service-stopped.json"
+    for mode in --explain --dry-run; do
+        run --separate-stderr "$HOIST_BIN" "$mode" --json
+        [ "$status" = 1 ]
+        jq -e '.services[0].status == "blocked" and (.error | contains("service-stopped.json"))' <<<"$output"
+    done
 }

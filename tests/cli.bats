@@ -4,6 +4,7 @@ setup() {
     printf 'CACHE_LOCATION=%s/cache\nHEALTHCHECKS_PING_URL=http://localhost/test\nUPDATE_CHECK=update\n' "$HOME" > "$HOIST_CONFIG"
     printf '#!/bin/sh\ntouch "$HOME/network"\nexit 1\n' > "$HOME/curl"
     chmod +x "$HOME/curl"
+    touch "$HOME/compose.yaml"
     bin="${HOIST_BIN:-$BATS_TEST_DIRNAME/../hoist.sh}"
 }
 
@@ -24,13 +25,17 @@ setup() {
         run "$bin" "$mode"
         [ "$status" = 0 ]
         if [[ $mode = --dry-run ]]; then
-            [[ "$output" = *'1 eligible to update, 0 eligible to notify'* ]]
+            if [[ -n ${HOIST_BIN:-} ]]; then
+                [[ "$output" = *'1 ready to update, 0 ready to notify'* ]]
+            else
+                [[ "$output" = *'1 eligible to update, 0 eligible to notify'* ]]
+            fi
         else
             [[ "$output" = *'test:latest'* ]]
         fi
         [ ! -e "$HOME/network" ]
         [ ! -e "$HOME/cache" ]
-        ! grep -Ev '^(ps|inspect) ' "$HOME/calls"
+        ! grep -Ev '^(ps|inspect|image inspect|compose .* (config|ps)) ' "$HOME/calls"
     done
 }
 

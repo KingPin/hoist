@@ -210,3 +210,37 @@ esac`)
 		t.Fatal("restart did not reset stabilization", string(data), err)
 	}
 }
+
+func TestPreflightBuildAndDriftDetails(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ svc, want string }{
+		{`{"build":{"context":"sensitive"}}`, "locally built image"},
+		{`{"image":"app:latest","build":{"context":"sensitive"}}`, ""},
+		{`{"image":"app:stable"}`, "tracked app:latest, resolved app:stable"},
+		{`{"image":"https://user:sensitive@example.org/app"}`, "resolved [redacted]"},
+		{`{}`, "no image or build"},
+	} {
+		s := service(t)
+		c := fake(t, strings.Replace(fakeCompose, `{"image":"app:latest","platform":"linux/amd64"}`, tc.svc, 1))
+		err := c.Preflight(ctx, &s)
+		if tc.want == "" {
+			if err != nil || !s.prepared {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "sensitive") || s.prepared {
+			t.Fatal(tc.svc, err)
+		}
+		if errors.Is(err, ErrLocalBuild) != (tc.want == "locally built image") {
+			t.Fatal(err)
+		}
+	}
+	s := service(t)
+	s.Labels[compose+"config-hash"] = strings.Repeat("a", 64)
+	t.Setenv("HASH", strings.Repeat("b", 64))
+	c := fake(t, fakeCompose)
+	if err := c.Preflight(ctx, &s); err == nil || !strings.Contains(err.Error(), "running aaaaaaaaaaaa, resolved bbbbbbbbbbbb") {
+		t.Fatal(err)
+	}
+}

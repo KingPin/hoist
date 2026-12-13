@@ -19,7 +19,12 @@ case "$*" in
          "com.docker.compose.config-hash":"abc","com.sumguy.hoist.update":$decision,
          "org.hotio.pullio.notify":"yes","com.sumguy.hoist.notify":"false","org.opencontainers.image.version":$version,
          "com.sumguy.hoist.constraint":$pin,"com.sumguy.hoist.pause_until":$paused}}}]' ;;
-    "compose "*"config --format json") echo '{"services":{"web":{"image":"test:latest"}}}' ;;
+    "compose "*"config --format json")
+        case "${PREFLIGHT:-}" in
+            local) echo '{"services":{"web":{"build":{"context":"."}}}}' ;;
+            drift) echo '{"services":{"web":{"image":"changed:v2"}}}' ;;
+            *) echo '{"services":{"web":{"image":"test:latest"}}}' ;;
+        esac ;;
     "compose "*"config --hash web") echo "web abc" ;;
     "compose "*"ps --all -q web") echo web ;;
     "manifest inspect test:latest") printf '{"schemaVersion":2,"config":{"digest":"%s"}}\n' "$new" ;;

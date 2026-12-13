@@ -2,9 +2,9 @@
 
 Hoist v2 is an opt-in Go release candidate. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
-## RC3 command guide
+## RC4 command guide
 
-Use RC3 for parallel checks, the consolidated doctor report and persistent state. Run `hoist --version` first.
+Use RC4 for Compose readiness, queue matching and parallel fleet operations. Run `hoist --version` first.
 
 | Command | Behavior |
 | --- | --- |
@@ -13,7 +13,7 @@ Use RC3 for parallel checks, the consolidated doctor report and persistent state
 | `hoist --list --verbose` | Service table with running replica count, version and health, plus short IDs, ordered files, active channel names and last delivered image. |
 | `hoist --explain` | Offline selection and policy reasons using local Docker data. Candidate-dependent checks remain pending. |
 | `hoist --check --json` | Contact registries to compare image config IDs using manifest metadata. No layer pulls, login, deployment, hooks, pruning or notification. Unknown comparisons exit 1. |
-| `hoist --dry-run` | Report eligible services without contacting registries or changing state. |
+| `hoist --dry-run` | Report readiness after local Compose checks without contacting registries or changing state. |
 | `hoist --verbose` | **Live** run with progress and operation timings. |
 | `hoist --quiet` | **Live** run reporting changes, warnings and errors. |
 
@@ -21,14 +21,28 @@ Use RC3 for parallel checks, the consolidated doctor report and persistent state
 
 Human output falls back to the first 12 characters of the running image ID when version metadata is missing. JSON retains full IDs. Verbose lists report effective channels after global defaults, service overrides and disabled policies. They do not test delivery. Terminal progress is transient. Use `--verbose` for persistent timing lines and registry lookup methods.
 
-`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible anonymous Docker Hub tags Hoist can request the matching platform directly over HTTPS. Other registries, custom configurations, credential files and failed direct lookups use Docker CLI manifest inspection. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
+`--check` respects `PARALLEL` and shares identical lookups within a run by image reference, running image ID and authentication file. For eligible anonymous Docker Hub and GHCR tags Hoist can request the matching platform directly over HTTPS. Other registries, custom configurations, credential files and failed direct lookups use Docker CLI manifest inspection. No layers are downloaded. Compare serial and concurrent timings on the same host because registry and network delays vary.
 
-### Read-only RC3 smoke test
+### RC4 readiness and scheduling
 
-Run in Bash or Zsh. The two registry checks count toward registry limits. Review project names, paths, image references and error messages before sharing. This command does not send notifications, apply changes or migrate state.
+`--doctor`, `--explain`, `--dry-run` and `--check` run local Compose preflight for selected services. A build definition with no image reference is skipped (`local_build`). An explicit image still requires normal validation. Image or hash drift blocks deployment. Compare the tracked reference with the resolved one, verify the original files, profiles, environment and Compose version, and reconcile changes before retrying. Hoist never rebuilds local services. A blocked or build-only member holds its update group.
+
+In JSON previews, `ready` means local checks passed. Live image selection, suppression and health checks can still prevent a change. A blocked preflight returns exit 1 in checks, previews and live runs. Doctor reports preflight warnings separately from installation errors. A failed attempted update remains `update_failed`. The `hoist_updates_blocked` gauge excludes failed deployments.
+
+Doctor reports possible duplicate runs when it finds multiple direct Hoist entries in `/etc/cron.d/hoist` or active Hoist systemd timers, including a combination of both. It does not verify cron daemon activity or search arbitrary scripts and personal crontabs.
+
+### Fleet performance
+
+`PARALLEL` caps concurrent workers across pulls and deployment. Optional `PULL_PARALLEL` and `DEPLOY_PARALLEL` lower the corresponding limit. Zero inherits the total limit. After preflight, independent deployments can overlap downloads. Members of an update group wait for all its candidate decisions, and deployment within a project remains serialized. Identical image references share a pull only with the same platform and authentication file.
+
+Noninteractive runs report progress every 15 seconds unless quiet or JSON output is requested. Phase times show active wall time per phase. Concurrent operations in the same phase count once and different phases can overlap. See `phase_ms` in JSON and the [notification guide](notifications-v2.md) for delivery counts. Limit large previews with `--only` and include every replica of each selected service.
+
+### Read-only RC4 smoke test
+
+Run in Bash or Zsh. Registry checks count toward registry limits. Review project names, paths, image references and error messages before sharing. This command does not send notifications, apply changes or migrate state.
 
 ```sh
-( h() { printf '\n$ hoist %s\n' "$*"; command hoist "$@" 2>&1; printf 'exit=%s\n' "$?"; }; h --version; h --check-config; h --doctor; h --list --verbose; h --explain; h --dry-run; h --check --parallel 4 --verbose; h --check --parallel 1; h --doctor )
+( h() { printf '\n$ hoist %s\n' "$*"; command hoist "$@" 2>&1; printf 'exit=%s\n' "$?"; }; h --version; h --check-config; h --pending --verbose; h --doctor --parallel 4; h --explain --parallel 4; h --dry-run --parallel 4; h --check --parallel 4 --verbose )
 ```
 
 For Prometheus, set `METRICS_FILE` to a dedicated path such as `/var/lib/node_exporter/textfile_collector/hoist.prom`. Create the parent directory with write permission for Hoist. Each live fleet run replaces this file atomically. The gauges cover the last run's success, duration, selected services and containers, deployments, failures and rollbacks. They are per-run values, not cumulative totals. Diagnostics do not write metrics.
@@ -69,7 +83,7 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 For a published release, use the v2-aware installer from this checkout. Substitute an available release tag. The example tag does not imply a release has been published.
 
 ```bash
-HOIST_VERSION=v2.0.0-rc.3 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.0.0-rc.4 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```
@@ -120,7 +134,7 @@ Both hook types receive `HOIST_CONTAINER`, `HOIST_IMAGE`, `HOIST_COMPOSE_SERVICE
 
 ## Recover after interruption
 
-RC3 defaults to `/var/lib/hoist` for root and `$XDG_STATE_HOME/hoist` or `$HOME/.local/state/hoist` for other users. See [state migration](recovery-v2.md#upgrading-to-rc3) before upgrading. Explicit paths must be absolute, owned by the running account and mode 0700. Use a separate directory per daemon. The live run holds `hoist.lock`. Never unlink a held lock to start another run.
+Since RC3, the state directory defaults to `/var/lib/hoist` for root and `$XDG_STATE_HOME/hoist` or `$HOME/.local/state/hoist` for other users. See [state migration](recovery-v2.md#upgrading-to-rc3) before upgrading. Explicit paths must be absolute, owned by the running account and mode 0700. Use a separate directory per daemon. The live run holds `hoist.lock`. Never unlink a held lock to start another run.
 
 | File | What to check |
 | --- | --- |
