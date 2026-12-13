@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,5 +49,36 @@ func TestUnsafeReleaseLinks(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(cfg["CACHE_LOCATION"], "delivery-v2.json"))
 	if err != nil || strings.Contains(string(raw), "secret") {
 		t.Fatal("journal contains unsafe link", err)
+	}
+}
+
+func TestFailureReasonInServiceWebhooks(t *testing.T) {
+	e := Event{Key: "app", Status: "update_blocked", Container: "app", Failure: "Compose configuration changed"}
+	cfg := map[string]string{"CACHE_LOCATION": t.TempDir(), "GLOBAL_GENERIC_WEBHOOK": "https://generic", "GLOBAL_SLACK_WEBHOOK": "https://slack"}
+	var calls int
+	serve(t, func(_ http.ResponseWriter, r *http.Request) {
+		var got map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if r.Host == "generic" && got["type"] != "rollup" {
+			if got["failure"] != e.Failure {
+				t.Fatal(got)
+			}
+		} else if !strings.Contains(fmt.Sprint(got), e.Failure) {
+			t.Fatal(got)
+		}
+		calls++
+	})
+	for _, rollup := range []string{"false", "true"} {
+		cfg["WEBHOOK_ROLLUP"] = rollup
+		cfg["WEBHOOK_ROLLUP_CHANNELS"] = "generic,slack"
+		e.Key = rollup
+		if err := Deliver(context.Background(), cfg, []Event{e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 4 {
+		t.Fatal(calls)
 	}
 }

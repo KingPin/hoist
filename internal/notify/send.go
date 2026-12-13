@@ -353,6 +353,9 @@ func summary(batch []pending) string {
 	for i, p := range batch {
 		e := p.Event
 		line := fmt.Sprintf("\n• [%s] %s (%s) %.11s → %.11s", e.Status, e.Container, e.Image, id(e.OldID), id(e.NewID))
+		if e.Failure != "" {
+			line = fmt.Sprintf("\n• [%s] %s (%s) — %s", e.Status, e.Container, e.Image, e.Failure)
+		}
 		if clip(msg+line, 4064) != msg+line {
 			return fmt.Sprintf("%s\n+%d more", msg, len(batch)-i)
 		}
@@ -394,6 +397,9 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	if host != "" {
 		msg += "\nHost: " + host
 	}
+	if e.Failure != "" {
+		msg += "\n" + e.Failure
+	}
 	if details := e.details(); details != "" {
 		msg += "\n" + details
 	}
@@ -414,7 +420,7 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 	case "generic":
 		payload = obj{"type": e.Status, "timestamp": ts, "container": e.Container, "image": e.Image, "old_image_id": id(e.OldID), "new_image_id": id(e.NewID), "old_version": e.OldVersion, "new_version": e.NewVersion, "old_revision": e.OldRevision, "new_revision": e.NewRevision}
 		payload["host"] = host
-		for k, v := range map[string]string{"project": e.Project, "service": e.Service, "health": e.Health, "recovery": e.Recovery, "release_url": e.ReleaseURL} {
+		for k, v := range map[string]string{"project": e.Project, "service": e.Service, "health": e.Health, "recovery": e.Recovery, "release_url": e.ReleaseURL, "failure": e.Failure} {
 			if v != "" {
 				payload[k] = v
 			}

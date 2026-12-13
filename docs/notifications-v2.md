@@ -50,13 +50,15 @@ Switching rollup mode in RC4 preserves queued messages when the service, endpoin
 
 ## Message details
 
-Individual service notifications include project, service, versions, replica count, health, duration and recovery details when available. The generic webhook keeps its existing image fields and adds optional `host`, `project`, `service`, `replicas`, `health`, `duration_ms`, `recovery`, `rollback_available` and `release_url` fields. Consumers should accept additional fields and the new event types `notification_test` and `update_recovered`. Hoist links to the GitHub releases index only when the OCI source matches the GitHub owner and repository of a `ghcr.io/owner/repository` image. It does not infer a release tag from a version string.
+Individual service notifications include project, service, versions, replica count, health, duration and recovery details when available. RC5 includes a brief reason for newly blocked or failed operations. It avoids raw Docker output, hook commands and file paths. Earlier queued events may lack a reason. The generic webhook keeps its existing image fields and adds optional `failure`, `host`, `project`, `service`, `replicas`, `health`, `duration_ms`, `recovery`, `rollback_available` and `release_url` fields. Consumers should accept additional fields and the new event types `notification_test` and `update_recovered`. Hoist links to the GitHub releases index only when the OCI source matches the GitHub owner and repository of a `ghcr.io/owner/repository` image. It does not infer a release tag from a version string.
 
 ## Discord delivery and rate limits
 
 RC4 shares a Discord webhook's pacing across services in the same delivery pass. It honors [Discord retry and reset delays](https://docs.discord.com/developers/topics/rate-limits), including global limits. An HTTP 429 allows two retries. Without a usable delay the retries wait one and two seconds. The entire pass has 30 seconds of waiting time in addition to HTTP request timeouts. If the requested delay exceeds the budget or the retries fail, outstanding events stay queued. No other delivery error triggers an immediate retry.
 
-For larger fleets using one trusted global Discord webhook, these settings combine messages into a summary. Very large summaries include a count of additional events.
+For larger fleets using one trusted global Discord webhook, these settings combine messages into a summary. RC5 groups entries by outcome and shows counts per message. It prefers version changes and falls back to short image IDs. Messages marked **Queued** describe events saved during a previous run. Hoist sends them separately from new events.
+
+Discord summaries that exceed one embed split at event boundaries. Each accepted page is acknowledged in the journal before sending the next. If a page fails, the failed and remaining pages stay pending. A retry resumes with those events. Other channels retain their existing summary limits.
 
 ```ini
 WEBHOOK_ROLLUP=true
