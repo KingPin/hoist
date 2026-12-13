@@ -16,23 +16,31 @@ import (
 
 func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	s := r.Service
-	dir := o["CACHE_LOCATION"]
+	cfg := o.Runtime()
+	manual := cfg.Mode == "rollback"
+	dir := cfg.Cache
 	record := state.Record{Previous: s.Current.ID, Candidate: r.Candidate.ID}
 	mark := func(phase string) error {
 		record.Phase = phase
 		return state.Save(dir, r.Key, record)
 	}
-	timeout := o.Seconds("HEALTHCHECK_TIMEOUT")
+	timeout := cfg.HealthTimeout
 	if v := r.Labels["healthcheck.timeout"]; v != "" {
 		n, _ := strconv.Atoi(v)
 		timeout = time.Duration(n) * time.Second
 	}
 	wait := func(ctx context.Context, img docker.Image) error {
-		ctx, cancel := context.WithTimeout(ctx, timeout)
+		ctx, cancel := context.WithTimeout(ctx, timeout+r.policy.stable)
 		defer cancel()
-		return c.WaitHealthy(ctx, s, o.Seconds("HEALTHCHECK_INTERVAL"), img)
+		if r.policy.stable > 0 {
+			return c.Stable(ctx, s, cfg.Interval, img, r.policy.stable)
+		}
+		return c.WaitHealthy(ctx, s, cfg.Interval, img)
 	}
 	hook := strings.Fields(r.Labels["script.update"])
+	if manual {
+		hook = nil
+	}
 	abort := func(cause error, restart bool) {
 		r.fail(cause)
 		if restart {
@@ -79,10 +87,27 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 		abort(err, len(hook) > 0)
 		return
 	}
-	if err == nil && config.True(r.Labels["healthcheck.wait"]) {
+	if err == nil {
+		r.VerifiedHealth = "running"
+	}
+	if err == nil && (manual || r.policy.stable > 0 || config.True(r.Labels["healthcheck.wait"])) {
 		err = wait(ctx, r.Candidate)
+		if err == nil {
+			r.VerifiedHealth = "verified"
+		} else {
+			r.VerifiedHealth = "failed"
+		}
 	}
 	if err == nil {
+		if manual {
+			r.Status = "manual_rollback"
+			record.Candidate = s.Current.ID
+			record.Previous = r.Candidate.ID
+			if err = mark("known_bad"); err != nil {
+				r.fail(err)
+			}
+			return
+		}
 		r.Status = "updated"
 		if err = mark(""); err != nil {
 			r.fail(err)
@@ -98,7 +123,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	if rollback == "" {
 		rollback = o["ROLLBACK_DEFAULT"]
 	}
-	if !config.True(rollback) || ctx.Err() != nil || errors.Is(err, docker.ErrDrift) {
+	if (!manual && !config.True(rollback)) || ctx.Err() != nil || errors.Is(err, docker.ErrDrift) {
 		return
 	}
 	if err = mark("rollback"); err == nil {

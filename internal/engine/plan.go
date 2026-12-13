@@ -15,6 +15,7 @@ import (
 )
 
 type PlanEntry struct {
+	policy         policy
 	Service        docker.Service
 	Key            string
 	Labels         map[string]string
@@ -81,6 +82,7 @@ func filter(value string) map[string]bool {
 }
 
 func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanEntry {
+	cfg := opts.Runtime()
 	only, exclude := filter(opts["ONLY"]), filter(opts["EXCLUDE"])
 	seen := map[string]bool{}
 	var plan []PlanEntry
@@ -108,6 +110,11 @@ func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanE
 			p.fail(errors.New("partial replica selection"))
 		case paused(l["pause_until"], now):
 			p.Status = "paused"
+		}
+		if p.Status == "" {
+			if err := p.safety(cfg); err != nil {
+				p.fail(err)
+			}
 		}
 		plan = append(plan, p)
 	}

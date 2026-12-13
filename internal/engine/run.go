@@ -19,6 +19,10 @@ import (
 )
 
 type client interface {
+	Stable(context.Context, docker.Service, time.Duration, docker.Image, time.Duration) error
+	Local(context.Context, string) (docker.Image, error)
+	Keep(context.Context, docker.Image, string) error
+	Forget(context.Context, docker.Image, string) error
 	Discover(context.Context) ([]docker.Service, error)
 	Preflight(context.Context, *docker.Service) error
 	Pull(context.Context, docker.Service, string) (docker.Image, error)
@@ -30,7 +34,10 @@ type client interface {
 
 type Result struct {
 	PlanEntry
-	Recovery string
+	Recovery, VerifiedHealth string
+	Duration                 time.Duration
+	history                  state.History
+	loaded                   bool
 }
 
 func (r Result) Event() notify.Event {
@@ -116,13 +123,20 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 		return nil, err
 	}
 	plan := Plan(services, o, time.Now())
+	cfg := o.Runtime()
+	if cfg.Mode == "rollback" || cfg.Mode == "retry" {
+		plan, err = manual(plan, cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rows := make([]Result, len(plan))
 	projects := map[string]*sync.Mutex{}
 	for i, p := range plan {
 		rows[i].PlanEntry = p
 		projects[p.Service.Project] = new(sync.Mutex)
 	}
-	limit, _ := strconv.Atoi(o["PARALLEL"])
+	limit := cfg.Parallel
 	records, err := state.Pending(o["CACHE_LOCATION"])
 	if err != nil {
 		return nil, err
@@ -132,7 +146,14 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			if r.Status != "" {
 				continue
 			}
-			err := validate(r)
+			h, err := state.ReadHistory(cfg.Cache, r.Key)
+			if err != nil {
+				r.fail(err)
+				continue
+			}
+			r.history = h
+			r.loaded = true
+			err = validate(r)
 			if err == nil {
 				err = c.Preflight(ctx, &r.Service)
 			}
@@ -150,6 +171,12 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 		cache := map[[2]string]pull{}
 		for _, r := range batch {
 			if r.Status != "" {
+				continue
+			}
+			if cfg.Mode == "rollback" {
+				if err := r.previous(ctx, c); err != nil {
+					r.fail(err)
+				}
 				continue
 			}
 			auth := r.Labels["registry.authfile"]
@@ -176,9 +203,17 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 				r.Status = "constraint_blocked"
 			case !r.Update:
 				r.Status = "available"
+			case cfg.Mode == "retry" && r.Target() == cfg.Target:
+				if rec.Phase != "known_bad" || rec.Candidate != r.Candidate.ID {
+					r.fail(errors.New("retry requires a matching suppressed candidate"))
+				}
 			case rec.Phase == "known_bad" && rec.Candidate == r.Candidate.ID:
 				r.Status = "known_bad"
 				r.Err = errors.New("previously unhealthy candidate suppressed")
+			default:
+				if err := r.hold(cfg, time.Now()); err != nil {
+					r.fail(err)
+				}
 			}
 		}
 	})
@@ -190,12 +225,16 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 	}, func(batch []*Result) {
 		blocked := false
 		for _, r := range batch {
-			if r.Err != nil || r.Status == "constraint_blocked" || r.Status == "paused" || r.Status == "not_compose_managed" {
+			if r.Err != nil || r.Status == "constraint_blocked" || r.Status == "minimum_age" || r.Status == "cooldown" || r.Status == "paused" || r.Status == "not_compose_managed" {
 				blocked = true
 			}
 		}
 		for _, r := range batch {
 			if r.Status != "" {
+				continue
+			}
+			if cfg.Mode == "retry" && r.Target() != cfg.Target {
+				r.Status = "peer_checked"
 				continue
 			}
 			if blocked {
@@ -207,7 +246,11 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 			if ctx.Err() != nil {
 				r.fail(ctx.Err())
 			} else {
-				apply(ctx, c, o, r)
+				if err := r.retention(ctx, c, cfg, true); err != nil {
+					r.fail(err)
+				} else {
+					apply(ctx, c, o, r)
+				}
 			}
 			lock.Unlock()
 			if r.Err != nil {
@@ -221,9 +264,20 @@ func Run(ctx context.Context, c client, o config.Options) ([]Result, error) {
 		if r.Status == "" {
 			r.fail(errors.New("missing worker outcome"))
 		}
+		if r.loaded {
+			if r.Status != "no_change" && r.Status != "available" && r.Status != "peer_checked" && r.Status != "known_bad" && r.Status != "minimum_age" && r.Status != "cooldown" && r.Status != "constraint_blocked" && r.Status != "group_aborted" {
+				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
+			}
+			if r.Err == nil {
+				r.Err = r.retention(ctx, c, cfg, false)
+			}
+		}
 		if r.Err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", r.Selected[0], r.Err))
 		}
+	}
+	if cfg.Mode == "retry" && rows[0].Status != "updated" {
+		errs = append(errs, fmt.Errorf("retry did not deploy: %s", rows[0].Status))
 	}
 	return rows, errors.Join(append(errs, ctx.Err())...)
 }
