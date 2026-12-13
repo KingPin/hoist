@@ -103,15 +103,15 @@ func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanE
 		case s.Name == "":
 			p.Status = NotComposeManaged
 		case s.Invalid != "":
-			p.fail(errors.New(s.Invalid))
+			p.block(errors.New(s.Invalid))
 		case len(selected) != len(s.Replicas):
-			p.fail(errors.New("partial replica selection"))
+			p.block(errors.New("partial replica selection"))
 		case paused(l["pause_until"], now):
 			p.Status = Paused
 		}
 		if p.Status == "" {
 			if err := p.safety(cfg); err != nil {
-				p.fail(err)
+				p.block(err)
 			}
 		}
 		plan = append(plan, p)

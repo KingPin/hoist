@@ -4,6 +4,9 @@ package engine
 type Outcome string
 
 const (
+	Ready             Outcome = "ready"
+	Blocked           Outcome = "blocked"
+	LocalBuild        Outcome = "local_build"
 	Skipped           Outcome = "skipped"
 	Paused            Outcome = "paused"
 	NotComposeManaged Outcome = "not_compose_managed"
@@ -26,7 +29,7 @@ const (
 
 func (s Outcome) blocksGroup() bool {
 	switch s {
-	case ConstraintBlocked, MinimumAge, Cooldown, Paused, NotComposeManaged:
+	case Blocked, LocalBuild, ConstraintBlocked, MinimumAge, Cooldown, Paused, NotComposeManaged:
 		return true
 	}
 	return false

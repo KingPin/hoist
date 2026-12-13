@@ -17,7 +17,7 @@ func TestPlan(t *testing.T) {
 	}
 	delete(s.Labels, "com.sumguy.hoist.nightly.pause_until")
 	opts["EXCLUDE"] = "a"
-	if plan().Status != "update_failed" {
+	if plan().Status != Blocked {
 		t.Fatal("partial selection")
 	}
 	opts["EXCLUDE"] = ""

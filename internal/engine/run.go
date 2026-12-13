@@ -69,7 +69,7 @@ func (r Result) Event() notify.Event {
 		e.Status = "manual_rollback"
 	case Updated:
 		e.Status = "update_success"
-	case ConstraintBlocked:
+	case Blocked, ConstraintBlocked:
 		e.Status = "update_blocked"
 	case GroupAborted:
 		e.Status = "update_aborted"
@@ -182,15 +182,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			r.history = h
 			r.loaded = true
 			r.suppressed = records[r.Key]
-			err = validate(r, cfg.Mode == "rollback")
-			if err == nil {
-				done := r.begin("preflight")
-				err = c.Preflight(ctx, &r.Service)
-				done()
-			}
-			if err != nil {
-				r.fail(err)
-			}
+			r.preflight(ctx, c, cfg.Mode)
 		}
 	})
 	// Different credentials for one tag must not race its pull and inspect.
@@ -299,9 +291,9 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 		if r.Status == "" {
 			r.fail(errors.New("missing worker outcome"))
 		}
-		if r.loaded {
+		if r.loaded && r.Status != LocalBuild {
 			switch r.Status {
-			case UpdateFailed, Unhealthy, Updated, ManualRollback:
+			case Blocked, UpdateFailed, Unhealthy, Updated, ManualRollback:
 				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
 			}
 			if r.Err == nil {
