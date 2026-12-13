@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const compose = "com.docker.compose."
@@ -24,8 +25,11 @@ type Service struct {
 	Invalid                                 string
 	prepared                                bool
 }
-type Container struct{ Name, ID string }
-type Image struct{ ID, Version, Revision string }
+type Container struct {
+	Name, ID, Status, Health string
+	StartedAt                time.Time
+}
+type Image struct{ ID, Version, Revision, Source string }
 
 type inspection struct {
 	ID, Name, Image string
@@ -34,8 +38,9 @@ type inspection struct {
 		Labels map[string]string
 	}
 	State struct {
-		Status string
-		Health struct{ Status string }
+		Status    string
+		StartedAt time.Time
+		Health    struct{ Status string }
 	}
 }
 
@@ -65,9 +70,13 @@ func (c Client) inspect(ctx context.Context, ids []string) ([]inspection, error)
 var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 var serviceName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
+func metadata(id string, labels map[string]string) Image {
+	return Image{ID: id, Version: labels[oci+"version"], Revision: labels[oci+"revision"], Source: labels[oci+"source"]}
+}
+
 func serviceFor(r inspection) Service {
 	l := r.Config.Labels
-	s := Service{Name: l[compose+"service"], Project: l[compose+"project"], WorkDir: l[compose+"project.working_dir"], Image: r.Config.Image, Labels: l, Current: Image{r.Image, l[oci+"version"], l[oci+"revision"]}}
+	s := Service{Name: l[compose+"service"], Project: l[compose+"project"], WorkDir: l[compose+"project.working_dir"], Image: r.Config.Image, Labels: l, Current: metadata(r.Image, l)}
 	if v := l[compose+"project.config_files"]; v != "" {
 		s.Files = strings.Split(v, ",")
 	}
@@ -121,7 +130,10 @@ func (c Client) Discover(ctx context.Context) ([]Service, error) {
 				dst.Invalid = "inconsistent replicas"
 			}
 		}
-		dst.Replicas = append(dst.Replicas, Container{Name: strings.TrimPrefix(r.Name, "/"), ID: r.ID})
+		dst.Replicas = append(dst.Replicas, Container{
+			Name: strings.TrimPrefix(r.Name, "/"), ID: r.ID,
+			Status: r.State.Status, Health: r.State.Health.Status, StartedAt: r.State.StartedAt,
+		})
 	}
 	return out, nil
 }

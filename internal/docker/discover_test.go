@@ -55,3 +55,20 @@ func TestCommandDeadline(t *testing.T) {
 		t.Fatalf("late cancellation: %v", err)
 	}
 }
+
+func TestReplicaState(t *testing.T) {
+	c := fake(t, `
+case "$1" in
+ps) echo aaa;;
+inspect) echo '[{"Id":"aaa","Name":"/app","Image":"old","Config":{"Image":"app"},"State":{"Status":"running","StartedAt":"2026-12-13T12:34:56.123Z","Health":{"Status":"healthy"}}}]';;
+*) exit 1;;
+esac`)
+	services, err := c.Discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := services[0].Replicas[0]
+	if r.Status != "running" || r.Health != "healthy" || r.StartedAt.Format(time.RFC3339Nano) != "2026-12-13T12:34:56.123Z" {
+		t.Fatal(r)
+	}
+}

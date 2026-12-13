@@ -24,8 +24,7 @@ func (c Client) inspectImage(ctx context.Context, ref, platform string) (Image, 
 	if json.Unmarshal(b, &imgs) != nil || len(imgs) != 1 || imgs[0].ID == "" {
 		return Image{}, errors.New("invalid image inspect response")
 	}
-	l := imgs[0].Config.Labels
-	return Image{imgs[0].ID, l[oci+"version"], l[oci+"revision"]}, nil
+	return metadata(imgs[0].ID, imgs[0].Config.Labels), nil
 }
 
 // Isolate credentials from other workers without changing the active Docker context.
