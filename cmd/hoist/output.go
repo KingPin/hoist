@@ -247,6 +247,10 @@ func elapsed(d time.Duration) string {
 	if d < time.Second {
 		return max(time.Millisecond, d.Round(time.Millisecond)).String()
 	}
+	if d >= time.Minute {
+		d = d.Round(time.Second)
+		return fmt.Sprintf("%dm %ds", d/time.Minute, d%time.Minute/time.Second)
+	}
 	return fmt.Sprintf("%.2fs", d.Seconds())
 }
 func clean(s string) string {
