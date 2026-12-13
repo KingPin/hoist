@@ -137,12 +137,27 @@ func TestPinnedDeploy(t *testing.T) {
 	for _, replica := range restored.Replicas {
 		names = append(names, replica.Name)
 	}
-	opts := config.Options{"CACHE_LOCATION": t.TempDir(), "ONLY": strings.Join(names, ","), "PARALLEL": "2", "HEALTHCHECK_TIMEOUT": "30", "HEALTHCHECK_INTERVAL": "1"}
+	opts := config.Options{"KEEP_PREVIOUS_IMAGES": "2", "IMAGE_RETENTION_DAYS": "7", "HEALTHCHECK_STABILIZE": "2s", "CACHE_LOCATION": t.TempDir(), "ONLY": strings.Join(names, ","), "PARALLEL": "2", "HEALTHCHECK_TIMEOUT": "30", "HEALTHCHECK_INTERVAL": "1"}
 	for _, want := range []string{"updated", "no_change"} {
 		results, err := engine.Run(ctx, client, opts)
 		if err != nil || len(results) != 1 || results[0].Status != want {
 			t.Fatalf("engine after rollback: expected %s, got %+v, %v", want, results, err)
 		}
+	}
+	if !strings.Contains(run("image", "ls", "--no-trunc", "--format", "{{.ID}}", "--filter", "reference=hoist-retained:*"), original) {
+		t.Fatal("previous image was not retained")
+	}
+	opts["ROLLBACK"] = name + "/app"
+	if rows, err := engine.Run(ctx, client, opts); err != nil || len(rows) != 1 || rows[0].Status != "manual_rollback" || lookup(name, "app").Current.ID != original {
+		t.Fatalf("manual rollback: %v, %v", rows, err)
+	}
+	delete(opts, "ROLLBACK")
+	if rows, err := engine.Run(ctx, client, opts); err == nil || len(rows) != 1 || rows[0].Status != "known_bad" {
+		t.Fatalf("missing suppression after rollback: %v, %v", rows, err)
+	}
+	opts["RETRY"] = name + "/app"
+	if rows, err := engine.Run(ctx, client, opts); err != nil || len(rows) != 1 || rows[0].Status != "updated" {
+		t.Fatalf("manual retry: %v, %v", rows, err)
 	}
 	if lookup(name+"b", "app").Replicas[0].ID != neighbor || lookup(name, "db").Replicas[0].ID != db {
 		t.Fatal("unrelated service recreated")
