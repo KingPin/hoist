@@ -137,3 +137,13 @@ setup() {
     run grep -E '^(pull |manifest |.* up -d)' "$HOME/calls"
     [ "$status" = 1 ]
 }
+
+@test "an interruption on a stopped service also blocks previews of running peers" {
+    mkdir -m 700 "$HOME/cache"
+    echo '{"Phase":"deploy","Candidate":"new"}' >"$HOME/cache/service-stopped.json"
+    for mode in --explain --dry-run; do
+        run --separate-stderr "$HOIST_BIN" "$mode" --json
+        [ "$status" = 1 ]
+        jq -e '.services[0].status == "blocked" and (.error | contains("service-stopped.json"))' <<<"$output"
+    done
+}

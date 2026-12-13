@@ -97,6 +97,15 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			return err
 		}
 	}
+	var records map[string]state.Record
+	var interrupted error
+	if cfg.Mode == "explain" || cfg.Mode == "dry-run" {
+		records, interrupted = state.Pending(cfg.Cache)
+		if errors.Is(interrupted, os.ErrNotExist) {
+			interrupted = nil
+		}
+		err = errors.Join(err, interrupted)
+	}
 	var checks []engine.Result
 	if cfg.Mode == "check" {
 		if cfg.Verbose && !cfg.JSON {
@@ -137,16 +146,11 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 				v.Status = engine.OutsideWindow
 				v.Reason = "outside the maintenance window"
 			}
-			rec, e := state.Load(cfg.Cache, p.Key)
-			if e != nil {
-				return e
-			}
-			if rec.Phase != "" {
+			if interrupted != nil {
+				v.Status = engine.Blocked
+				v.Reason = "Recovery check failed. Run hoist --doctor"
+			} else if rec := records[p.Key]; rec.Phase != "" {
 				v.Reason = strings.TrimPrefix(v.Reason+". Recovery state is "+human(rec.Phase), ". ")
-				if rec.Phase != "known_bad" {
-					v.Status = engine.Blocked
-					err = errors.Join(err, fmt.Errorf("%s: interrupted deployment", r.Target()))
-				}
 			}
 			if cfg.Mode == "explain" && r.Update && v.Status == engine.Ready {
 				v.Reason += ". Candidate and group checks require a live run."
