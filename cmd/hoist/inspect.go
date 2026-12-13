@@ -84,8 +84,10 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		return u.report([]serviceView{}, 0, err)
 	}
 	plan := engine.Plan(services, o, time.Now())
+	stop := func() {}
 	if cfg.Mode != "list" {
-		engine.Readiness(ctx, c, plan, cfg.Parallel)
+		stop = u.monitor()
+		engine.Readiness(ctx, c, plan, cfg.Parallel, u.progress)
 	}
 	views := make([]serviceView, 0, len(plan))
 	var digests map[string]string
@@ -105,6 +107,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 		}
 		checks = engine.Check(ctx, plan, cfg.Parallel, c.Check, u.progress)
 	}
+	stop()
 	for i, p := range plan {
 		r := engine.Result{PlanEntry: p}
 		if checks != nil {

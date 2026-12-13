@@ -90,7 +90,7 @@ type output struct {
 	mu            sync.Mutex
 	terminal      io.Writer
 	active        int
-	stop          chan struct{}
+	phases        map[string]*phase
 }
 
 func (u *output) log(level slog.Level, msg string) {
@@ -105,7 +105,7 @@ func (u *output) log(level slog.Level, msg string) {
 	if u.cfg.JSON || level == slog.LevelDebug && !u.cfg.Verbose || u.cfg.Quiet && level < slog.LevelWarn {
 		return
 	}
-	if u.active > 0 {
+	if u.active > 0 && u.interactive() {
 		fmt.Fprint(u.terminal, "\r\033[K")
 	}
 	fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), msg)
@@ -126,9 +126,7 @@ func (u *output) progress(e engine.Progress) {
 		u.log(slog.LevelDebug, fmt.Sprintf("Parallelism: %d", u.cfg.Parallel))
 		return
 	}
-	if u.terminal != nil && !u.cfg.Verbose && !u.cfg.JSON && !u.cfg.Quiet {
-		u.activity(e)
-	}
+	u.activity(e)
 	level := slog.LevelInfo
 	detail := clean(e.Target) + ": " + e.Stage
 	if e.Elapsed > 0 {
@@ -143,40 +141,95 @@ func (u *output) progress(e engine.Progress) {
 	u.log(level, detail)
 }
 
-// Operations may finish out of order. Keep a single transient line per run.
+func (u *output) interactive() bool {
+	return u.terminal != nil && !u.cfg.Verbose && !u.cfg.JSON && !u.cfg.Quiet
+}
+
+// Measure the union of active intervals within a phase, even when replicas
+// finish out of order. Pulls and deployments may overlap each other.
+type phase struct {
+	active, done int
+	start        time.Time
+	busy         time.Duration
+}
+
 func (u *output) activity(e engine.Progress) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.phases == nil {
+		u.phases = make(map[string]*phase)
+	}
+	p := u.phases[e.Stage]
+	if p == nil {
+		p = &phase{}
+		u.phases[e.Stage] = p
+	}
 	if e.Elapsed == 0 {
-		u.active++
-		if u.active == 1 {
-			u.stop = make(chan struct{})
-			go u.refresh(u.stop)
+		if p.active == 0 {
+			p.start = time.Now()
 		}
+		p.active++
+		u.active++
 	} else {
+		p.active--
+		p.done++
 		u.active--
-		if u.active == 0 {
-			close(u.stop)
+		if p.active == 0 {
+			p.busy += time.Since(p.start)
 		}
 	}
-	u.draw()
+	if u.interactive() {
+		u.draw()
+	}
 }
 
-func (u *output) refresh(stop <-chan struct{}) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-t.C:
-			u.mu.Lock()
-			if u.stop == stop && u.active > 0 {
-				u.draw()
+func (u *output) phaseSummary(final bool) string {
+	var parts []string
+	for _, name := range strings.Fields("preflight check pull stop hook deploy health rollback notify") {
+		if p := u.phases[name]; p != nil {
+			if final {
+				parts = append(parts, name+" "+elapsed(p.busy))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s %d done/%d active", name, p.done, p.active))
 			}
-			u.mu.Unlock()
 		}
 	}
+	return strings.Join(parts, " · ")
+}
+
+func (u *output) monitor() func() {
+	if u.cfg.JSON || u.cfg.Quiet {
+		return func() {}
+	}
+	interval := 15 * time.Second
+	if u.interactive() {
+		interval = time.Second
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTicker(interval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-timer.C:
+				u.mu.Lock()
+				if u.interactive() {
+					if u.active > 0 {
+						u.draw()
+					}
+					u.mu.Unlock()
+				} else {
+					msg := u.phaseSummary(false)
+					u.mu.Unlock()
+					u.log(slog.LevelInfo, "Elapsed "+elapsed(time.Since(u.start))+" · "+msg)
+				}
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
 }
 
 func (u *output) draw() {
@@ -289,6 +342,13 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		if err != nil {
 			obj["error"] = err.Error()
 		}
+		if len(u.phases) > 0 {
+			ms := map[string]int64{}
+			for name, p := range u.phases {
+				ms[name] = p.busy.Round(time.Millisecond).Milliseconds()
+			}
+			obj["phase_ms"] = ms
+		}
 		if u.notifications != nil {
 			obj["notifications"] = u.notifications
 		}
@@ -303,6 +363,9 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	if u.cfg.Mode == "list" {
 		u.table(rows)
 		return err
+	}
+	if len(u.phases) > 0 && (u.cfg.Verbose || d >= 15*time.Second) {
+		u.log(slog.LevelInfo, "Phase times · "+u.phaseSummary(true))
 	}
 	counts := map[string]int{}
 	var updates, notifications int

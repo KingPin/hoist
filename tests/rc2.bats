@@ -100,7 +100,7 @@ setup() {
     [[ "$output" == *"running 1.2.2"* ]]
     run "$HOIST_BIN" --check --verbose --json
     [ "$status" = 0 ]
-    jq -e '.services[0].image_id | length == 71' <<<"$output"
+    jq -e '(.services[0].image_id | length == 71) and (.phase_ms | has("check") and has("preflight"))' <<<"$output"
     for pass in 1 2; do
         run "$HOIST_BIN" --doctor
         [ "$status" = 0 ]

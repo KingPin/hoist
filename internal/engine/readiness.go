@@ -30,10 +30,13 @@ func (r *Result) preflight(ctx context.Context, c preflightClient, mode string) 
 
 // Readiness applies the same local gates as a live run without pulling images,
 // touching state or making candidate decisions. Empty status can proceed to Check.
-func Readiness(ctx context.Context, c preflightClient, plan []PlanEntry, limit int) {
+func Readiness(ctx context.Context, c preflightClient, plan []PlanEntry, limit int, observers ...func(Progress)) {
 	rows := make([]Result, len(plan))
 	for i, p := range plan {
 		rows[i].PlanEntry = p
+		if len(observers) > 0 {
+			rows[i].progress = observers[0]
+		}
 	}
 	batches(rows, limit, func(r *Result) string { return r.Service.Project }, func(batch []*Result) {
 		for _, r := range batch {

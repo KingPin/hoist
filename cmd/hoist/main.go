@@ -198,6 +198,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			u.log(slog.LevelWarn, "Heartbeat: "+err.Error())
 		}
 	}
+	stop := u.monitor()
 	rows, runErr := engine.Run(ctx, client, opts, u.progress)
 	var events []notify.Event
 	views := make([]serviceView, 0, len(rows))
@@ -207,7 +208,10 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 		}
 		views = append(views, describe(r, cfg.Verbose, opts))
 	}
+	u.activity(engine.Progress{Stage: "notify"})
 	report, deliveryErr := notify.DeliverReport(ctx, opts, events)
+	u.activity(engine.Progress{Stage: "notify", Elapsed: 1})
+	stop()
 	u.notifications = &report
 	if deliveryErr != nil {
 		u.log(slog.LevelWarn, "Notification failure: "+deliveryErr.Error())

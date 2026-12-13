@@ -74,3 +74,20 @@ func TestDescribeChannels(t *testing.T) {
 		t.Fatal("notifications disabled")
 	}
 }
+
+func TestOverlappingPhases(t *testing.T) {
+	u := output{start: time.Now(), cfg: config.Runtime{Mode: "live"}}
+	stop := u.monitor()
+	for _, e := range []engine.Progress{{Stage: "pull"}, {Stage: "pull"}, {Stage: "deploy"}, {Stage: "pull", Elapsed: 1}} {
+		u.activity(e)
+	}
+	if got := u.phaseSummary(false); got != "pull 1 done/1 active · deploy 0 done/1 active" {
+		t.Fatal(got)
+	}
+	u.activity(engine.Progress{Stage: "pull", Elapsed: 1})
+	u.activity(engine.Progress{Stage: "deploy", Elapsed: 1})
+	stop()
+	if u.active != 0 || u.phases["pull"].done != 2 || !strings.Contains(u.phaseSummary(true), "deploy ") {
+		t.Fatal(u.phases)
+	}
+}
