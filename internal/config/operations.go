@@ -1,0 +1,104 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Runtime holds validated settings used by the engine and renderer. Options
+// preserves the text representation for config display and legacy adapters.
+type Runtime struct {
+	Mode, Target, Cache, MetricsFile, LogFile, LogFormat, LogLevel string
+	Parallel, Keep, RetentionDays                                  int
+	Quiet, JSON, Verbose, NoColor, Prune, BlockUnhealthy, Force    bool
+	MinAge, Cooldown, Stabilize, Timeout, HealthTimeout, Interval  time.Duration
+}
+
+func (o Options) Runtime() Runtime {
+	n := func(k string) int { v, _ := strconv.Atoi(o[k]); return v }
+	d := func(k string) time.Duration { v, _ := time.ParseDuration(o[k]); return v }
+	r := Runtime{Mode: "live", Cache: o["CACHE_LOCATION"], MetricsFile: o["METRICS_FILE"], LogFile: o["LOG_FILE"], LogFormat: o["LOG_FORMAT"], LogLevel: o["LOG_LEVEL"],
+		Parallel: max(1, n("PARALLEL")), Keep: n("KEEP_PREVIOUS_IMAGES"), RetentionDays: n("IMAGE_RETENTION_DAYS"),
+		Quiet: True(o["QUIET"]), JSON: True(o["JSON"]), Verbose: True(o["VERBOSE"]), NoColor: True(o["NO_COLOR"]), Prune: True(o["PRUNE_IMAGES"]), BlockUnhealthy: True(o["BLOCK_UNHEALTHY"]), Force: True(o["FORCE"]),
+		MinAge: d("MIN_AGE"), Cooldown: d("COOLDOWN"), Stabilize: d("HEALTHCHECK_STABILIZE"), Timeout: o.Seconds("OPERATION_TIMEOUT"), HealthTimeout: o.Seconds("HEALTHCHECK_TIMEOUT"), Interval: o.Seconds("HEALTHCHECK_INTERVAL")}
+	for _, k := range modes {
+		if v, ok := o[k]; ok {
+			r.Mode = strings.ReplaceAll(strings.ToLower(k), "_", "-")
+			r.Target = v
+			break
+		}
+	}
+	if r.Mode == "live" && True(o["DRY_RUN"]) {
+		r.Mode = "dry-run"
+	}
+	return r
+}
+
+var modes = strings.Fields("CRON LIST UPDATE CHECK_CONFIG DOCTOR EXPLAIN SHOW_CONFIG HISTORY CHECK ROLLBACK RETRY TEST_NOTIFY PENDING RETRY_NOTIFY")
+var target = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+
+func validateModes(f Options) error {
+	count := 0
+	for _, k := range modes {
+		if _, ok := f[k]; ok {
+			count++
+		}
+	}
+	if count > 1 {
+		return errors.New("conflicting modes")
+	}
+	r := f.Runtime()
+	if r.Quiet && (r.Verbose || r.JSON) {
+		return errors.New("--quiet conflicts with --verbose and --json")
+	}
+	if r.Mode == "retry" || r.Mode == "rollback" {
+		if !target.MatchString(r.Target) || f["ONLY"] != "" || f["EXCLUDE"] != "" {
+			return errors.New("specify exactly one project/service without filters")
+		}
+	}
+	if f["DRY_RUN"] != "" && (r.Mode == "retry" || r.Mode == "rollback" || r.Mode == "test-notify" || r.Mode == "retry-notify") {
+		return errors.New("cannot combine a manual operation with --dry-run")
+	}
+	if (r.JSON || r.Quiet) && (r.Mode == "cron" || r.Mode == "update") {
+		return errors.New("unsupported output mode for scheduling or self-update")
+	}
+	return nil
+}
+func (o Options) Redacted() map[string]string {
+	out := map[string]string{}
+	for k, v := range o {
+		if v != "" && (strings.HasPrefix(k, "GLOBAL_") || k == "HEALTHCHECKS_PING_URL" || k == "DOCKER_HOST") {
+			v = "[redacted]"
+		}
+		out[k] = v
+	}
+	return out
+}
+func (o Options) validateSettings() error {
+	for _, k := range strings.Fields("MIN_AGE COOLDOWN HEALTHCHECK_STABILIZE NOTIFY_COOLDOWN") {
+		if d, err := time.ParseDuration(o[k]); err != nil || d < 0 || d > 365*24*time.Hour {
+			return fmt.Errorf("invalid %s duration", k)
+		}
+	}
+	for _, k := range []string{"KEEP_PREVIOUS_IMAGES", "IMAGE_RETENTION_DAYS"} {
+		if n, err := strconv.ParseUint(o[k], 10, 16); err != nil || n > 3650 {
+			return fmt.Errorf("invalid %s", k)
+		}
+	}
+	if s := o["LOG_FORMAT"]; s != "json" && s != "text" {
+		return errors.New("invalid LOG_FORMAT")
+	}
+	switch o["LOG_LEVEL"] {
+	case "debug", "info", "warn", "error":
+	default:
+		return errors.New("invalid LOG_LEVEL")
+	}
+	if o["METRICS_FILE"] != "" && o["METRICS_FILE"] == o["LOG_FILE"] {
+		return errors.New("METRICS_FILE and LOG_FILE must differ")
+	}
+	return nil
+}

@@ -79,6 +79,11 @@ func run(ctx context.Context, args []string) int {
 }
 
 func execute(ctx context.Context, client docker.Client, opts config.Options) error {
+	switch opts.Runtime().Mode {
+	case "cron", "live", "list", "update", "dry-run":
+	default:
+		return fmt.Errorf("unsupported operation")
+	}
 	if _, cron := opts["CRON"]; cron {
 		return scheduler.Run(ctx, opts)
 	}

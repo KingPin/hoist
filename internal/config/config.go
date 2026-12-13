@@ -30,7 +30,10 @@ func (o Options) Seconds(k string) time.Duration {
 }
 
 func defaults() Options {
-	o := Options{"PARALLEL": "1", "CACHE_LOCATION": "/tmp", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "true", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
+	o := Options{
+		"KEEP_PREVIOUS_IMAGES": "2", "IMAGE_RETENTION_DAYS": "7", "BLOCK_UNHEALTHY": "true", "HEALTHCHECK_STABILIZE": "0s", "MIN_AGE": "0s", "COOLDOWN": "0s",
+		"NOTIFY_FAILURES_ONLY": "false", "NOTIFY_RECOVERY": "false", "NOTIFY_COOLDOWN": "0s", "NOTIFY_POLICIES": "", "METRICS_FILE": "", "LOG_FORMAT": "text", "LOG_LEVEL": "info",
+		"PARALLEL": "1", "CACHE_LOCATION": "/tmp", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
 	for _, k := range strings.Fields("LOG_FILE TAG VERBOSE MAINTENANCE_WINDOW HOIST_HOSTNAME HEALTHCHECKS_PING_URL WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
 		o[k] = ""
 	}
@@ -56,11 +59,19 @@ func Parse(args []string, executable string) (Options, error) {
 			arg = "--help"
 		}
 		switch arg {
-		case "--help", "--version", "--verbose", "--dry-run", "--list", "--force", "--update", "--force-update-check", "--check-config":
+		case "--quiet", "--json", "--no-color", "--check", "--doctor", "--explain", "--show-config", "--history", "--pending", "--retry-notify", "--help", "--version", "--verbose", "--dry-run", "--list", "--force", "--update", "--force-update-check", "--check-config":
 			if eq {
 				return nil, fmt.Errorf("%s takes no value", arg)
 			}
 			v = "true"
+		case "--test-notify":
+			if !eq && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				v = args[i]
+			}
+			if (eq && v == "") || strings.ContainsAny(v, "\r\n") {
+				return nil, errors.New("invalid channel")
+			}
 		case "--cron":
 			if eq {
 				return nil, errors.New("use --cron <action>")
@@ -72,7 +83,7 @@ func Parse(args []string, executable string) (Options, error) {
 					return nil, errors.New("empty action")
 				}
 			}
-		case "--config", "--parallel", "--tag", "--only", "--exclude", "--schedule", "--user", "--scope", "--backend", "--docker-host":
+		case "--rollback", "--retry", "--config", "--parallel", "--tag", "--only", "--exclude", "--schedule", "--user", "--scope", "--backend", "--docker-host":
 			if !eq && i+1 < len(args) {
 				i++
 				v = args[i]
@@ -96,14 +107,8 @@ func Parse(args []string, executable string) (Options, error) {
 			}
 		}
 	}
-	modes := 0
-	for _, k := range []string{"CRON", "LIST", "UPDATE", "CHECK_CONFIG"} {
-		if _, set := flags[k]; set {
-			modes++
-		}
-	}
-	if modes > 1 {
-		return nil, errors.New("conflicting modes")
+	if err := validateModes(flags); err != nil {
+		return nil, err
 	}
 	o := defaults()
 	path := flags["CONFIG"]
@@ -224,7 +229,7 @@ func (o Options) validate() error {
 			return fmt.Errorf("invalid %s", k)
 		}
 	}
-	for _, k := range strings.Fields("VERBOSE PRUNE_IMAGES SUMMARY_LIST_NAMES WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
+	for _, k := range strings.Fields("BLOCK_UNHEALTHY NOTIFY_FAILURES_ONLY NOTIFY_RECOVERY VERBOSE PRUNE_IMAGES SUMMARY_LIST_NAMES WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
 		if !True(o[k]) && !slices.Contains([]string{"", "0", "no", "off", "false"}, strings.ToLower(o[k])) {
 			return fmt.Errorf("invalid %s", k)
 		}
@@ -254,5 +259,5 @@ func (o Options) validate() error {
 	if !filepath.IsAbs(o["CACHE_LOCATION"]) || o["DOCKER_BINARY"] == "" {
 		return errors.New("require absolute CACHE_LOCATION and nonempty DOCKER_BINARY")
 	}
-	return nil
+	return o.validateSettings()
 }
