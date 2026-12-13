@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strings"
 	"time"
 
 	"github.com/KingPin/hoist/internal/config"
@@ -37,6 +38,15 @@ func (j *journal) enqueue(p policy, d destination, k string, e Event) bool {
 	if e.Status == "" || p.channel[d.Channel] == "off" {
 		return false
 	}
+	// A cleared Compose block is not a failed deployment or a recovery alert.
+	// RC6 preflight blocks had an empty candidate and no reason in the hash.
+	cleared := false
+	if e.Status == "no_change" || e.Status == "update_success" || e.Status == "update_available" {
+		if strings.HasPrefix(j.Last[k], "blocked:") || (j.Last[k] != "" && j.Last[k] == hash([]string{e.OldID, "", "update_blocked"})) {
+			delete(j.Last, k)
+			cleared = true
+		}
+	}
 	changed := false
 	switch e.Status {
 	case "update_failure":
@@ -55,16 +65,28 @@ func (j *journal) enqueue(p policy, d destination, k string, e Event) bool {
 		}
 	}
 	if e.Status == "no_change" || !p.allows(d.Channel, e.Status) {
-		return changed
+		return changed || cleared
 	}
 	fingerprint := hash([]string{e.OldID, e.NewID, e.Status})
+	if e.Status == "update_blocked" || e.Status == "update_failure" {
+		legacy := fingerprint
+		fingerprint = hash([]string{e.OldID, e.NewID, e.Status, e.Failure, e.Recovery})
+		if e.Status == "update_blocked" {
+			fingerprint = "blocked:" + fingerprint
+		}
+		// Adopt the current reason once without replaying an existing RC6 alert.
+		if j.Last[k] == legacy {
+			j.Last[k] = fingerprint
+			return true
+		}
+	}
 	if j.Last[k] == fingerprint {
-		return changed
+		return changed || cleared
 	}
 	// Do not suppress the first failure in a new incident or its recovery.
 	now := time.Now().UTC()
 	if !changed && p.cooldown > 0 && now.Before(j.Sent[k+e.Status].Add(p.cooldown)) {
-		return changed
+		return changed || cleared
 	}
 	j.Last[k] = fingerprint
 	j.Pending = append(j.Pending, pending{Event: e, Destination: k, Key: hash([]any{k, fingerprint, now}), Service: hash(e.Key), Channel: d.Channel})

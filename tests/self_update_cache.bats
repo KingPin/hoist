@@ -58,3 +58,18 @@ setup() {
     [ -f "$CACHE_FILE" ]
     [[ "$(awk 'NR==1{print $1}' "$CACHE_FILE")" =~ ^[0-9]+$ ]]
 }
+
+@test "legacy updater leaves a Go-only stable release to manual migration" {
+    curl() {
+        printf '%s\n' "$*" >> "$CURL_MARKER"
+        printf '{"tag_name":"v2.0.0","assets":[{"name":"hoist-linux-amd64"},{"name":"hoist-linux-amd64.sha256"}]}\n200'
+    }
+    UPDATE_CHECK=update
+    run _self_update_check false false
+    [ "$status" -eq 0 ]
+    run _self_update_check true false
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"missing hoist.sh"* ]]
+    [ "$(wc -l < "$CURL_MARKER")" -eq 2 ]
+    [ "$(grep -c '/releases/latest' "$CURL_MARKER")" -eq 2 ]
+}

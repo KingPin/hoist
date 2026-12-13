@@ -20,7 +20,7 @@ import (
 	"github.com/KingPin/hoist/internal/selfupdate"
 )
 
-var version = "2.0.0-rc.6"
+var version = "2.0.0-rc.7"
 
 const usage = `hoist — update or notify about Compose services selected by labels
 

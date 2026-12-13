@@ -3,11 +3,15 @@
 setup(){
  unset HOIST_CONFIG HOIST_TEST_ASSET
  export INSTALL_DIR="$BATS_TEST_TMPDIR/bin" CONFIG_DIR="$BATS_TEST_TMPDIR/etc"
- export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.0.0-rc.6
+ export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.0.0-rc.7
  mkdir "$INSTALL_DIR" "$CONFIG_DIR"
  export PATH="$INSTALL_DIR:$PATH"
  cat >"$INSTALL_DIR/curl" <<'CURL'
 #!/usr/bin/env bash
+if [[ ${!#} == */releases/latest ]]; then
+    printf '%s' "https://github.com/KingPin/hoist/releases/tag/$LATEST_TAG"
+    exit 0
+fi
 while [[ "$1" != "-o" ]];do shift;done
 file=$2
 asset=${3##*/}
@@ -24,8 +28,10 @@ case "$asset" in
 #!/usr/bin/env bash
 if [[ $1 == --check-config ]];then
  [[ ! -f $3 ]] || ! grep -q 'unsupported' "$3"
+elif [[ $1 == --cron ]];then
+ printf '%s\n' "$@" >"$CONFIG_DIR/cron.args"
 else
- echo "hoist $HOIST_VERSION"
+ echo "hoist ${HOIST_VERSION:-$LATEST_TAG}"
 fi
 BIN
  ;;
@@ -42,6 +48,18 @@ CURL
  [ "$status" -eq 0 ]
  grep -qx hoist.sh "$CONFIG_DIR/downloads"
  [ "$(stat -c '%a' "$CONFIG_DIR/hoist.conf")" = 600 ]
+}
+@test "interactive Go scheduling respects a custom config directory and explicit overrides" {
+ export HOIST_NONINTERACTIVE=0 installer
+ for config in "$CONFIG_DIR/hoist.conf" "$BATS_TEST_TMPDIR/explicit config"; do
+    if [[ $config != "$CONFIG_DIR/hoist.conf" ]]; then
+        export HOIST_CONFIG="$config"
+        touch "$config"
+    fi
+    run script -qe -c 'bash "$installer"' /dev/null <<<y
+    [ "$status" -eq 0 ]
+    diff -u <(printf '%s\n' --cron install --config "$config") "$CONFIG_DIR/cron.args"
+ done
 }
 @test "v2 selects an architecture asset and preserves rollback and config" {
  echo old >"$INSTALL_DIR/hoist"
@@ -111,4 +129,20 @@ CURL
  cmp "$INSTALL_DIR/hoist" "$BATS_TEST_DIRNAME/../hoist.sh"
  "$INSTALL_DIR/hoist" --dry-run
  ! grep -Ev '^(ps|inspect|image inspect|compose .* (config|ps)) ' "$HOME/calls"
+}
+
+@test "unpinned installer selects only stable tags and never silently downgrades Go to Bash" {
+    unset HOIST_VERSION
+    LATEST_TAG=v1.9.2 run bash "$installer"
+    [ "$status" -eq 0 ]
+    grep -qx hoist.sh "$CONFIG_DIR/downloads"
+    LATEST_TAG=v2.0.0 run bash "$installer"
+    [ "$status" -eq 0 ]
+    grep -Eq '^hoist-(linux|darwin)-(amd64|arm64)$' "$CONFIG_DIR/downloads"
+    echo binary > "$INSTALL_DIR/hoist"
+    for tag in v1.9.2 v2.0.0-rc.7 v2.bad; do
+        LATEST_TAG="$tag" run bash "$installer"
+        [ "$status" -ne 0 ]
+        grep -qx binary "$INSTALL_DIR/hoist"
+    done
 }

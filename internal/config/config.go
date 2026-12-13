@@ -65,11 +65,14 @@ func Parse(args []string, executable string) (Options, error) {
 			}
 			v = "true"
 		case "--test-notify":
-			if !eq && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			if !eq {
+				if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
+					break // Only an omitted channel selects every destination.
+				}
 				i++
 				v = args[i]
 			}
-			if (eq && v == "") || strings.ContainsAny(v, "\r\n") {
+			if v == "" || strings.ContainsAny(v, "\r\n") {
 				return nil, errors.New("invalid channel")
 			}
 		case "--cron":

@@ -17,6 +17,7 @@ import (
 
 var ErrLocalBuild = errors.New("locally built image without an explicit registry reference")
 var ErrDrift = errors.New("project changed or cannot be verified")
+var ErrRestartFailed = errors.New("could not restart previously stopped replicas")
 var ErrUnhealthy = errors.New("replica exited or unhealthy")
 
 func (c Client) compose(ctx context.Context, s Service, img string, cmd ...string) ([]byte, error) {
@@ -328,7 +329,10 @@ func (c Client) Stop(ctx context.Context, s Service) error {
 	for i, r := range s.Replicas {
 		if _, err := c.command(ctx, "", nil, "stop", r.ID); err != nil {
 			s.Replicas = s.Replicas[:i]
-			return errors.Join(err, c.Start(context.WithoutCancel(ctx), s))
+			if restartErr := c.Start(context.WithoutCancel(ctx), s); restartErr != nil {
+				return errors.Join(err, ErrRestartFailed, restartErr)
+			}
+			return err
 		}
 	}
 	return nil

@@ -2,7 +2,7 @@
 
 Hoist checks running Docker Compose services for newer images. Use labels to choose which services can update automatically and which should only send notifications. Hoist treats replicas as one service and checks the running configuration against Compose before deployment.
 
-**[Go v2.0.0-rc.6](https://github.com/KingPin/hoist/releases/tag/v2.0.0-rc.6) is a prerelease.** The default installer still selects stable Bash v1. See the [v1 guide](docs/v1-bash.md) for the Bash configuration and CLI.
+**[Go v2.0.0-rc.7](https://github.com/KingPin/hoist/releases/tag/v2.0.0-rc.7) is a prerelease.** The default installer still selects stable Bash v1. See the [v1 guide](docs/v1-bash.md) for the Bash configuration and CLI.
 
 ## Install the Go candidate
 
@@ -13,14 +13,14 @@ If you already run Hoist on a schedule, [rehearse the migration](docs/v2-operati
 Download and review the pinned installer.
 
 ```sh
-curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0-rc.6/install.sh
+curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0-rc.7/install.sh
 less install.sh
 ```
 
-Then install RC6 explicitly.
+Then install RC7 explicitly.
 
 ```sh
-HOIST_VERSION=v2.0.0-rc.6 HOIST_NONINTERACTIVE=1 bash install.sh
+HOIST_VERSION=v2.0.0-rc.7 HOIST_NONINTERACTIVE=1 bash install.sh
 hoist --version
 ```
 
@@ -42,7 +42,7 @@ hoist --pending --verbose
 
 - `--doctor` checks the installation, schedules, health and Compose configuration.
 - `--explain` describes selection and policy decisions. `--dry-run` gives a compact readiness report. Both use local data.
-- `--check` contacts registries without pulling layers or deploying. Verbose output shows the lookup method, fallback reasons and timings. Supported Docker Hub and GHCR logins work directly over HTTPS. RC6 also verifies digest pins and supports anonymous checks for public Stirling PDF images. See the [lookup and fallback rules](docs/v2-operations.md#rc6-command-guide).
+- `--check` contacts registries without pulling layers or deploying. Verbose output shows the lookup method, fallback reasons and timings. Supported Docker Hub and GHCR logins work directly over HTTPS. RC7 also verifies digest pins and supports anonymous checks for public Stirling PDF images. See the [lookup and fallback rules](docs/v2-operations.md#rc7-command-guide).
 - `--pending` inspects queued notifications. `--retry-notify` **sends** them.
 
 Limit a preview by running container name with `hoist --dry-run --only demo-web-1`. A blocked preflight returns exit 1 in previews and checks. Review the original Compose files, profiles and environment before proceeding. Services built locally without an image reference are skipped.

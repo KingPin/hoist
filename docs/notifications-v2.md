@@ -9,7 +9,7 @@ hoist --test-notify generic
 hoist --test-notify
 ```
 
-These commands **send real test messages**. A named channel tests just that configured global destination. Omitting the channel tests all configured global destinations, including those disabled for automatic delivery. No service labels, script hooks, recovery records or pending notifications participate. A failed endpoint or a missing requested destination returns an error. The test does not confirm receipt by a human.
+These commands **send real test messages**. A named channel tests just that configured global destination. An explicit empty channel is rejected. Omitting the channel tests all configured global destinations, including those disabled for automatic delivery. No service labels, script hooks, recovery records or pending notifications participate. A failed endpoint or a missing requested destination returns an error. The test does not confirm receipt by a human.
 
 ## Filter automatic alerts
 
@@ -31,6 +31,10 @@ The defaults are `false`, `false`, `0s` and an empty policy list. A channel can 
 With recovery enabled, both `all` and `failures` routes send `update_recovered` on the next successful update or confirmed unchanged result after a failure. This replaces the routine success message. An automatic rollback alone does not clear an incident. Hoist tracks incidents separately for each service and destination.
 
 Cooldown uses a Go duration such as `15m`, `2h` or `0s`. It suppresses additional events of the same type for that service and destination during the interval after successful delivery. The first failure of an incident, recovery and retries bypass the cooldown. Suppressed events are not queued. Identical consecutive updates are still deduplicated independently. Failure-only and off policies also suppress release announcements on those channels. Heartbeats use separate settings.
+
+Repeated blocks and failures are suppressed per service and destination while the image IDs, status, public reason and rollback outcome match. A changed reason or outcome can trigger a new alert, subject to the configured cooldown. A live run that confirms an unchanged healthy or running service clears a block silently. A later block can then alert again. Only failed deployments participate in failure recovery messages. Read-only checks and notification retries do not clear blocks.
+
+RC6 and earlier stored no reason in the deduplication hash. The first matching event after upgrading establishes the reason without replaying the alert. A reason change before that first observation may therefore go unreported. Existing queued events remain eligible for retry.
 
 ## Inspect or retry pending messages
 
