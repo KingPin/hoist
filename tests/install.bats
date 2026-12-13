@@ -24,6 +24,8 @@ case "$asset" in
 #!/usr/bin/env bash
 if [[ $1 == --check-config ]];then
  [[ ! -f $3 ]] || ! grep -q 'unsupported' "$3"
+elif [[ $1 == --cron ]];then
+ printf '%s\n' "$@" >"$CONFIG_DIR/cron.args"
 else
  echo "hoist $HOIST_VERSION"
 fi
@@ -42,6 +44,18 @@ CURL
  [ "$status" -eq 0 ]
  grep -qx hoist.sh "$CONFIG_DIR/downloads"
  [ "$(stat -c '%a' "$CONFIG_DIR/hoist.conf")" = 600 ]
+}
+@test "interactive Go scheduling respects a custom config directory and explicit overrides" {
+ export HOIST_NONINTERACTIVE=0 installer
+ for config in "$CONFIG_DIR/hoist.conf" "$BATS_TEST_TMPDIR/explicit config"; do
+    if [[ $config != "$CONFIG_DIR/hoist.conf" ]]; then
+        export HOIST_CONFIG="$config"
+        touch "$config"
+    fi
+    run script -qe -c 'bash "$installer"' /dev/null <<<y
+    [ "$status" -eq 0 ]
+    diff -u <(printf '%s\n' --cron install --config "$config") "$CONFIG_DIR/cron.args"
+ done
 }
 @test "v2 selects an architecture asset and preserves rollback and config" {
  echo old >"$INSTALL_DIR/hoist"

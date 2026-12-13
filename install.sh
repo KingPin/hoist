@@ -198,6 +198,9 @@ if [[ -t 0 && -t 1 && "${HOIST_NONINTERACTIVE:-0}" != 1 ]]; then
     _setup_ans=""
     read -rp "Install a scheduled run for hoist now? [y/N] " _setup_ans || true
     if [[ $_setup_ans == [yY] ]]; then
-        exec "${INSTALL_DIR}/hoist" --cron install
+        if [[ $asset != hoist.sh && $CONFIG_DIR != /etc/hoist ]]; then
+            exec "$dest" --cron install --config "${HOIST_CONFIG:-$CONFIG_DIR/hoist.conf}"
+        fi
+        exec "$dest" --cron install
     fi
 fi
