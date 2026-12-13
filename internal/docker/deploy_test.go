@@ -165,3 +165,23 @@ func TestWaitRefusesChangedImage(t *testing.T) {
 		t.Fatalf("expected image drift, got %v", err)
 	}
 }
+
+func TestStable(t *testing.T) {
+	c := fake(t, fakeCompose)
+	ctx := context.Background()
+	s := service(t)
+	start := time.Now()
+	if err := c.Stable(ctx, s, time.Millisecond, s.Current, 25*time.Millisecond); err != nil || time.Since(start) < 25*time.Millisecond {
+		t.Fatal("early or failed stabilization", err)
+	}
+	t.Setenv("HEALTH", "unhealthy")
+	if err := c.Stable(ctx, s, time.Millisecond, s.Current, time.Second); !errors.Is(err, ErrUnhealthy) {
+		t.Fatal(err)
+	}
+	t.Setenv("HEALTH", "starting")
+	limited, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+	defer cancel()
+	if err := c.Stable(limited, s, time.Millisecond, s.Current, 10*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
