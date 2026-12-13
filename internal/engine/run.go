@@ -186,7 +186,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 		}
 	})
 	// Different credentials for one tag must not race its pull and inspect.
-	batches(rows, limit, func(r *Result) string { return r.Service.Image }, func(batch []*Result) {
+	pipeline(rows, cfg, func(batch []*Result) {
 		type pull struct {
 			image docker.Image
 			err   error
@@ -243,12 +243,6 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				}
 			}
 		}
-	})
-	batches(rows, limit, func(r *Result) string {
-		if g := r.Labels["group"]; g != "" {
-			return "group:" + g
-		}
-		return ""
 	}, func(batch []*Result) {
 		blocked := false
 		for _, r := range batch {
