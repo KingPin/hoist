@@ -115,7 +115,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	}
 	if err == nil {
 		if manual {
-			r.Status = "manual_rollback"
+			r.Status = ManualRollback
 			record.Candidate = s.Current.ID
 			record.Previous = r.Candidate.ID
 			if err = mark("known_bad"); err != nil {
@@ -123,7 +123,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 			}
 			return
 		}
-		r.Status = "updated"
+		r.Status = Updated
 		if err = mark(""); err != nil {
 			r.fail(err)
 		}
@@ -132,7 +132,7 @@ func apply(ctx context.Context, c client, o config.Options, r *Result) {
 	r.fail(err)
 	unhealthy := errors.Is(err, docker.ErrUnhealthy)
 	if unhealthy {
-		r.Status = "unhealthy"
+		r.Status = Unhealthy
 	}
 	rollback := r.Labels["rollback"]
 	if rollback == "" {

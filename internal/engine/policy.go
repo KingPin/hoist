@@ -117,12 +117,12 @@ func (r *Result) hold(cfg config.Runtime, now time.Time) error {
 			}
 		}
 		if now.Sub(h.FirstSeen) < r.policy.age {
-			r.Status = "minimum_age"
+			r.Status = MinimumAge
 			return nil
 		}
 	}
 	if r.policy.cooldown > 0 && now.Sub(h.LastUpdate) < r.policy.cooldown {
-		r.Status = "cooldown"
+		r.Status = Cooldown
 	}
 	return nil
 }
@@ -164,7 +164,7 @@ func tag(key, id string) string { return "hoist-retained:" + state.Key(key, id) 
 
 func (r *Result) record(dir string) error {
 	s := r.Service
-	a := state.Attempt{At: time.Now().UTC(), Target: r.Target(), Image: s.Image, Previous: s.Current.ID, Candidate: r.Candidate.ID, OldVersion: s.Current.Version, NewVersion: r.Candidate.Version, Result: r.Status, Recovery: r.Recovery, Health: r.VerifiedHealth, DurationMS: r.Duration.Milliseconds()}
+	a := state.Attempt{At: time.Now().UTC(), Target: r.Target(), Image: s.Image, Previous: s.Current.ID, Candidate: r.Candidate.ID, OldVersion: s.Current.Version, NewVersion: r.Candidate.Version, Result: string(r.Status), Recovery: r.Recovery, Health: r.VerifiedHealth, DurationMS: r.Duration.Milliseconds()}
 	if r.Err != nil {
 		a.Failure = strings.ReplaceAll(r.Err.Error(), "\n", " ")
 	}

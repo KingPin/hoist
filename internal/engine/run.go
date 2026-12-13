@@ -56,26 +56,26 @@ func (r Result) Event() notify.Event {
 	}
 	e.Recovery = r.Recovery
 	e.Source = r.Candidate.Source
-	e.RollbackAvailable = r.Status == "updated" && len(r.history.Retained) > 0 && r.history.Retained[0].ID == s.Current.ID
+	e.RollbackAvailable = r.Status == Updated && len(r.history.Retained) > 0 && r.history.Retained[0].ID == s.Current.ID
 	if !r.Notify {
 		return e
 	}
 	switch r.Status {
-	case "no_change":
+	case NoChange:
 		if e.Health == "healthy" || e.Health == "running" {
 			e.Status = "no_change"
 		}
-	case "manual_rollback":
+	case ManualRollback:
 		e.Status = "manual_rollback"
-	case "updated":
+	case Updated:
 		e.Status = "update_success"
-	case "constraint_blocked":
+	case ConstraintBlocked:
 		e.Status = "update_blocked"
-	case "group_aborted":
+	case GroupAborted:
 		e.Status = "update_aborted"
-	case "available":
+	case Available:
 		e.Status = "update_available"
-	case "unhealthy", "update_failed", "known_bad":
+	case Unhealthy, UpdateFailed, KnownBad:
 		e.Status = "update_failure"
 	}
 	return e
@@ -231,11 +231,11 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			rec := r.suppressed
 			switch {
 			case r.Candidate.ID == r.Service.Current.ID:
-				r.Status = "no_change"
+				r.Status = NoChange
 			case !semver.Satisfies(r.Labels["constraint"], r.Candidate.Version):
-				r.Status = "constraint_blocked"
+				r.Status = ConstraintBlocked
 			case !r.Update:
-				r.Status = "available"
+				r.Status = Available
 			case cfg.Mode == "retry" && r.Target() == cfg.Target:
 				if rec.Phase != "known_bad" || rec.Candidate != r.Candidate.ID {
 					r.fail(errors.New("retry requires a matching suppressed candidate"))
@@ -243,7 +243,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 					r.fail(err)
 				}
 			case rec.Phase == "known_bad" && rec.Candidate == r.Candidate.ID:
-				r.Status = "known_bad"
+				r.Status = KnownBad
 				r.Err = errors.New("previously unhealthy candidate suppressed")
 			default:
 				if err := r.hold(cfg, time.Now()); err != nil {
@@ -260,7 +260,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 	}, func(batch []*Result) {
 		blocked := false
 		for _, r := range batch {
-			if r.Err != nil || r.Status == "constraint_blocked" || r.Status == "minimum_age" || r.Status == "cooldown" || r.Status == "paused" || r.Status == "not_compose_managed" {
+			if r.Err != nil || r.Status.blocksGroup() {
 				blocked = true
 			}
 		}
@@ -269,11 +269,11 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				continue
 			}
 			if cfg.Mode == "retry" && r.Target() != cfg.Target {
-				r.Status = "peer_checked"
+				r.Status = PeerChecked
 				continue
 			}
 			if blocked {
-				r.Status = "group_aborted"
+				r.Status = GroupAborted
 				continue
 			}
 			lock := projects[r.Service.Project]
@@ -301,7 +301,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 		}
 		if r.loaded {
 			switch r.Status {
-			case "update_failed", "unhealthy", "updated", "manual_rollback":
+			case UpdateFailed, Unhealthy, Updated, ManualRollback:
 				r.Err = errors.Join(r.Err, r.record(cfg.Cache))
 			}
 			if r.Err == nil {
@@ -312,7 +312,7 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			errs = append(errs, fmt.Errorf("%s: %w", r.Selected[0], r.Err))
 		}
 	}
-	if cfg.Mode == "retry" && rows[0].Status != "updated" {
+	if cfg.Mode == "retry" && rows[0].Status != Updated {
 		errs = append(errs, fmt.Errorf("retry did not deploy: %s", rows[0].Status))
 	}
 	return rows, errors.Join(append(errs, ctx.Err())...)

@@ -99,19 +99,19 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 	for _, p := range plan {
 		r := engine.Result{PlanEntry: p}
 		if r.Status == "" {
-			r.Status = "eligible"
+			r.Status = engine.Eligible
 			if cfg.Mode == "check" {
 				start := time.Now()
 				id, e := c.Check(ctx, p.Service, p.Labels["registry.authfile"])
 				r.Duration = time.Since(start)
 				switch {
 				case e != nil:
-					r.Status = "unknown"
+					r.Status = engine.Unknown
 					r.Err = e
 				case id == p.Service.Current.ID:
-					r.Status = "no_change"
+					r.Status = engine.NoChange
 				default:
-					r.Status = "available"
+					r.Status = engine.Available
 				}
 				r.Candidate.ID = id
 			}
@@ -120,7 +120,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.Target(), r.Err))
 		}
 		v := describe(r, cfg.Verbose)
-		if cfg.Mode == "explain" && r.Status == "eligible" {
+		if cfg.Mode == "explain" && r.Status == engine.Eligible {
 			switch {
 			case r.Update && r.Notify:
 				v.Reason = "Update enabled, notifications enabled"
@@ -130,7 +130,7 @@ func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options)
 				v.Reason = "Notifications only"
 			}
 			if !engine.InWindow(o["MAINTENANCE_WINDOW"], time.Now().Format("15:04")) {
-				v.Status = "outside_window"
+				v.Status = engine.OutsideWindow
 				v.Reason = "outside the maintenance window"
 			}
 			rec, e := state.Load(cfg.Cache, p.Key)

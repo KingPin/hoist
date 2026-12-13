@@ -20,11 +20,11 @@ type PlanEntry struct {
 	Update, Notify bool
 	Selected       []string
 	Candidate      docker.Image
-	Status         string
+	Status         Outcome
 	Err            error
 }
 
-func (p *PlanEntry) fail(err error) { p.Status = "update_failed"; p.Err = err }
+func (p *PlanEntry) fail(err error) { p.Status = UpdateFailed; p.Err = err }
 
 func InWindow(w, now string) bool {
 	if w == "" {
@@ -99,15 +99,15 @@ func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanE
 		p := PlanEntry{Service: s, Labels: l, Selected: selected, Update: config.True(l["update"]), Notify: config.True(l["notify"]), Key: state.Key(s.Project, s.WorkDir, s.Name)}
 		switch {
 		case !p.Update && !p.Notify:
-			p.Status = "skipped"
+			p.Status = Skipped
 		case s.Name == "":
-			p.Status = "not_compose_managed"
+			p.Status = NotComposeManaged
 		case s.Invalid != "":
 			p.fail(errors.New(s.Invalid))
 		case len(selected) != len(s.Replicas):
 			p.fail(errors.New("partial replica selection"))
 		case paused(l["pause_until"], now):
-			p.Status = "paused"
+			p.Status = Paused
 		}
 		if p.Status == "" {
 			if err := p.safety(cfg); err != nil {

@@ -16,26 +16,26 @@ import (
 )
 
 type serviceView struct {
-	Service    string   `json:"service"`
-	Project    string   `json:"project"`
-	Image      string   `json:"image"`
-	Version    string   `json:"version,omitempty"`
-	Current    string   `json:"image_id,omitempty"`
-	Candidate  string   `json:"candidate_id,omitempty"`
-	Replicas   int      `json:"replicas"`
-	Running    int      `json:"running"`
-	Health     string   `json:"health"`
-	Update     bool     `json:"update"`
-	Notify     bool     `json:"notify"`
-	Status     string   `json:"status"`
-	Reason     string   `json:"reason,omitempty"`
-	Recovery   string   `json:"recovery,omitempty"`
-	Duration   int64    `json:"duration_ms"`
-	Containers []string `json:"containers,omitempty"`
-	Files      []string `json:"compose_files,omitempty"`
-	Policy     []string `json:"policy,omitempty"`
-	Routes     []string `json:"notification_labels,omitempty"`
-	Cached     string   `json:"last_notified_id,omitempty"`
+	Service    string         `json:"service"`
+	Project    string         `json:"project"`
+	Image      string         `json:"image"`
+	Version    string         `json:"version,omitempty"`
+	Current    string         `json:"image_id,omitempty"`
+	Candidate  string         `json:"candidate_id,omitempty"`
+	Replicas   int            `json:"replicas"`
+	Running    int            `json:"running"`
+	Health     string         `json:"health"`
+	Update     bool           `json:"update"`
+	Notify     bool           `json:"notify"`
+	Status     engine.Outcome `json:"status"`
+	Reason     string         `json:"reason,omitempty"`
+	Recovery   string         `json:"recovery,omitempty"`
+	Duration   int64          `json:"duration_ms"`
+	Containers []string       `json:"containers,omitempty"`
+	Files      []string       `json:"compose_files,omitempty"`
+	Policy     []string       `json:"policy,omitempty"`
+	Routes     []string       `json:"notification_labels,omitempty"`
+	Cached     string         `json:"last_notified_id,omitempty"`
 }
 
 func describe(r engine.Result, verbose bool) serviceView {
@@ -210,8 +210,8 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 	counts := map[string]int{}
 	var updates, notifications int
 	for _, v := range rows {
-		counts[v.Status]++
-		if v.Status == "eligible" {
+		counts[string(v.Status)]++
+		if v.Status == engine.Eligible {
 			if v.Update {
 				updates++
 			}
@@ -219,7 +219,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 				notifications++
 			}
 		}
-		text := human(v.Status)
+		text := human(string(v.Status))
 		if v.Recovery != "" {
 			text += " (" + human(v.Recovery) + ")"
 		}
@@ -233,13 +233,13 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			text += fmt.Sprintf(" · %s", elapsed(time.Duration(v.Duration)*time.Millisecond))
 		}
 		level := slog.LevelInfo
-		if v.Status == "skipped" && u.cfg.Mode != "explain" {
+		if v.Status == engine.Skipped && u.cfg.Mode != "explain" {
 			level = slog.LevelDebug
 		}
 		if v.Reason != "" && u.cfg.Mode != "explain" || v.Recovery != "" {
 			level = slog.LevelError
 		}
-		if u.cfg.Quiet && level < slog.LevelWarn && v.Status != "updated" && v.Status != "manual_rollback" && v.Status != "available" {
+		if u.cfg.Quiet && level < slog.LevelWarn && v.Status != engine.Updated && v.Status != engine.ManualRollback && v.Status != engine.Available {
 			continue
 		}
 		if v.Replicas > 1 {
@@ -251,7 +251,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			color := "36"
 			if level == slog.LevelError {
 				color = "31"
-			} else if v.Status == "updated" || v.Status == "no_change" {
+			} else if v.Status == engine.Updated || v.Status == engine.NoChange {
 				color = "32"
 			}
 			msg = "\033[" + color + "m" + msg + "\033[0m"
@@ -286,13 +286,13 @@ func metrics(path string, rows []serviceView, success bool, d time.Duration) err
 	}
 	for _, r := range rows {
 		total += r.Replicas
-		if r.Status == "updated" {
+		if r.Status == engine.Updated {
 			updated++
 		}
-		if r.Status == "unhealthy" || r.Status == "update_failed" {
+		if r.Status == engine.Unhealthy || r.Status == engine.UpdateFailed {
 			failed++
 		}
-		if r.Recovery == "rolled_back" || r.Status == "manual_rollback" {
+		if r.Recovery == "rolled_back" || r.Status == engine.ManualRollback {
 			rollback++
 		}
 	}
