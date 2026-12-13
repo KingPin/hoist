@@ -67,6 +67,8 @@ Retry requires a candidate matching the service's `known_bad` record. It pulls t
 
 If Hoist reports an interrupted hook, deployment or rollback, preserve the named `service-<key>.json` record. An unresolved operation can block live changes across the cache even when the affected service has no running replicas. Neither retry nor force authorizes replay of an uncertain operation.
 
+Before running an update hook, Hoist records its intent and stops the replicas. If a stop command fails, Docker may already have stopped the attempted replica. Hoist tries to restart replicas it knows it stopped. History shows `stop_unverified` if the final state is uncertain or `rollback_failed` if the restart failed. In either case Hoist retains the hook record and skips the hook and deployment. Follow the same recovery steps even when the affected service has disappeared from the running container list.
+
 1. Pause the schedule. Verify that no worker or Docker operation is still making changes.
 2. Inspect **all replicas**, including stopped containers. Compare their image IDs with the previous and candidate IDs in the record.
 3. Review hook logs, migrations and application data. Reconcile the service manually if needed.

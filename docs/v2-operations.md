@@ -57,7 +57,7 @@ Run in Bash or Zsh. Registry checks count toward registry limits. Review project
 ( h() { printf '\n$ hoist %s\n' "$*"; command hoist "$@" 2>&1; printf 'exit=%s\n' "$?"; }; h --version; h --check-config; h --pending --verbose; h --doctor --parallel 4; h --explain --parallel 4; h --dry-run --parallel 4; h --check --parallel 4 --verbose )
 ```
 
-For Prometheus, set `METRICS_FILE` to a dedicated path such as `/var/lib/node_exporter/textfile_collector/hoist.prom`. Create the parent directory with write permission for Hoist. Each live fleet run replaces this file atomically. The gauges cover the last run's success, duration, selected services and containers, deployments, failures and rollbacks. They are per-run values, not cumulative totals. Diagnostics do not write metrics.
+For Prometheus, set `METRICS_FILE` to a dedicated path such as `/var/lib/node_exporter/textfile_collector/hoist.prom`. Create the parent directory with write permission for Hoist. Each live fleet run replaces this file atomically. The gauges cover the last run's success, duration, checked services and discovered containers, deployments, failures and rollbacks. They are per-run values, not cumulative totals. Diagnostics do not write metrics.
 
 ### Safety settings
 
@@ -100,7 +100,7 @@ HOIST_VERSION=v2.0.0-rc.6 HOIST_NONINTERACTIVE=1 \
   bash ./install.sh
 ```
 
-The installer selects `hoist-<os>-<arch>` for Linux or macOS on amd64 or arm64, verifies its SHA256 and version, and checks existing config files before replacing an executable. It seeds a missing config with mode 0600 when the release includes an example. If a binary already exists at the install path, a v2 install saves it as `hoist.previous`. A subsequent installation can overwrite that backup. Keep a separate copy of v1.
+The installer selects `hoist-<os>-<arch>` for Linux or macOS on amd64 or arm64, verifies its SHA256 and version, and checks existing config files before replacing an executable. It seeds a missing config with mode 0600 when the release includes an example. If a binary already exists at the install path, a v2 install saves it as `hoist.previous`. A subsequent installation can overwrite that backup. Keep a separate copy of v1. For a custom `CONFIG_DIR`, interactive Go schedule setup passes that directory’s `hoist.conf` explicitly. An explicit `HOIST_CONFIG` takes precedence.
 
 ## Migrate configuration and preview
 
