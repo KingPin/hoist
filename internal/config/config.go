@@ -31,10 +31,11 @@ func (o Options) Seconds(k string) time.Duration {
 
 func defaults() Options {
 	o := Options{
+		"MAX_UPDATES_PER_RUN": "0", "MAX_CONSECUTIVE_FAILURES": "0", "UPDATE_CHECK_UID": "",
 		"KEEP_PREVIOUS_IMAGES": "2", "IMAGE_RETENTION_DAYS": "7", "BLOCK_UNHEALTHY": "true", "HEALTHCHECK_STABILIZE": "0s", "MIN_AGE": "0s", "COOLDOWN": "0s",
 		"NOTIFY_FAILURES_ONLY": "false", "NOTIFY_RECOVERY": "false", "NOTIFY_COOLDOWN": "0s", "NOTIFY_POLICIES": "", "METRICS_FILE": "", "LOG_FORMAT": "text", "LOG_LEVEL": "info",
 		"PULL_PARALLEL": "0", "DEPLOY_PARALLEL": "0", "PARALLEL": "1", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
-	for _, k := range strings.Fields("LOG_FILE TAG VERBOSE MAINTENANCE_WINDOW HOIST_HOSTNAME HEALTHCHECKS_PING_URL WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
+	for _, k := range strings.Fields("LOG_FILE TAG VERBOSE MAINTENANCE_WINDOW HOIST_HOSTNAME DISCORD_ACCOUNT HEALTHCHECKS_PING_URL WEBHOOK_ROLLUP ROLLBACK_DEFAULT") {
 		o[k] = ""
 	}
 	for _, k := range strings.Fields("DISCORD_WEBHOOK SLACK_WEBHOOK GENERIC_WEBHOOK TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID GOTIFY_URL NTFY_URL NTFY_TOKEN TEAMS_WEBHOOK MATRIX_HOMESERVER MATRIX_ROOM_ID MATRIX_TOKEN") {
@@ -230,9 +231,21 @@ func value(s string) (string, bool) {
 }
 
 func (o Options) validate() error {
-	for _, k := range strings.Fields("PULL_PARALLEL DEPLOY_PARALLEL PARALLEL CURL_TIMEOUT UPDATE_CHECK_CACHE_TTL HEALTHCHECK_TIMEOUT HEALTHCHECK_INTERVAL OPERATION_TIMEOUT") {
+	if uid := o["UPDATE_CHECK_UID"]; uid != "" {
+		n, err := strconv.ParseUint(uid, 10, 32)
+		if err != nil || n == 1<<32-1 {
+			return errors.New("invalid UPDATE_CHECK_UID")
+		}
+		o["UPDATE_CHECK_UID"] = strconv.FormatUint(n, 10)
+	}
+	for _, k := range strings.Fields("MAX_UPDATES_PER_RUN MAX_CONSECUTIVE_FAILURES PULL_PARALLEL DEPLOY_PARALLEL PARALLEL UPDATE_CHECK_CACHE_TTL") {
+		if _, err := strconv.ParseUint(o[k], 10, 31); err != nil {
+			return fmt.Errorf("invalid %s", k)
+		}
+	}
+	for _, k := range strings.Fields("CURL_TIMEOUT HEALTHCHECK_TIMEOUT HEALTHCHECK_INTERVAL OPERATION_TIMEOUT") {
 		n, err := strconv.ParseUint(o[k], 10, 31)
-		if err != nil || n == 0 && k != "PULL_PARALLEL" && k != "DEPLOY_PARALLEL" && k != "PARALLEL" && k != "UPDATE_CHECK_CACHE_TTL" {
+		if err != nil || n == 0 {
 			return fmt.Errorf("invalid %s", k)
 		}
 	}

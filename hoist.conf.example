@@ -12,6 +12,11 @@
 # PULL_PARALLEL=0
 # DEPLOY_PARALLEL=0
 
+# Optional live run limits, both disabled at zero. Reserve whole update groups.
+# MAX_UPDATES_PER_RUN=5
+# Stop after this many consecutive deployment failures. Serializes deployments.
+# MAX_CONSECUTIVE_FAILURES=2
+
 # Directory for lock, recovery and notification state. The running user must
 # own it with mode 0700. Go RC3 defaults to /var/lib/hoist for root, otherwise
 # $XDG_STATE_HOME/hoist or $HOME/.local/state/hoist. Leave unset for automatic
@@ -73,6 +78,11 @@
 # hoist runs on multiple hosts pointing at the same webhook. Leave empty to use the OS hostname.
 # HOIST_HOSTNAME=docker-prod-01
 
+# Optional Discord footer suffix for hosts with multiple rootless Docker accounts.
+# Use auto for the effective username (numeric UID if unavailable) or a public alias.
+# Leave unset to keep the account private.
+# DISCORD_ACCOUNT=auto
+
 # Global fallback webhooks — used for services with the notify label enabled
 # but no per-container webhook label set. Rollups use global URLs.
 # Set matching tokens with endpoint labels for protected ntfy and Matrix routes.
@@ -132,6 +142,11 @@
 #          any breaking change in the new version will affect every subsequent unattended run.
 #          Use "notify" (default) to receive alerts and apply updates manually instead.
 # UPDATE_CHECK="notify"
+
+# Set this once in a shared config. Leave CACHE_LOCATION unset for private state.
+# Only that account performs automatic Hoist release checks and self-updates.
+# Leave unset for per-account checks. Use 0 only for a root-run schedule.
+# UPDATE_CHECK_UID=0
 
 # How long (seconds) to cache the self-update check so unattended runs don't hit
 # the GitHub API on every invocation (default: 21600 = 6h). The result is stored

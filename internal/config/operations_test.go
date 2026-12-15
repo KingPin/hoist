@@ -61,3 +61,38 @@ func TestPhaseLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestUnattendedOptions(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	parse := func(body string, args ...string) (Options, error) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Parse(append([]string{"--config", p}, args...), "hoist")
+	}
+	for _, bad := range []string{"UPDATE_CHECK_UID=root", "UPDATE_CHECK_UID=-1", "MAX_UPDATES_PER_RUN=-1", "MAX_CONSECUTIVE_FAILURES=abc"} {
+		if _, err := parse(bad); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	const settings = "UPDATE_CHECK=notify\nDISCORD_ACCOUNT=auto\nUPDATE_CHECK_UID=0\nMAX_UPDATES_PER_RUN=5\nMAX_CONSECUTIVE_FAILURES=2\nPARALLEL=4\n"
+	o, err := parse(settings)
+	r := o.Runtime()
+	if err != nil || o["UPDATE_CHECK_UID"] != "0" || r.MaxUpdates != 5 || r.MaxFailures != 2 || r.DeployParallel != 1 || r.PullParallel != 4 {
+		t.Fatal(o, r, err)
+	}
+	for _, uid := range []int{0, 1000, 1001, 1012} {
+		if o.ChecksReleases(uid) != (uid == 0) || o["DISCORD_ACCOUNT"] != "auto" {
+			t.Fatalf("unexpected shared config for UID %d", uid)
+		}
+	}
+	o["UPDATE_CHECK"] = "off"
+	if o.ChecksReleases(0) {
+		t.Fatal("off must disable root checks too")
+	}
+	o, err = parse(settings, "--rollback", "demo/app")
+	if err != nil || o.Runtime().MaxUpdates != 0 || o.Runtime().MaxFailures != 0 {
+		t.Fatal(o, err)
+	}
+}

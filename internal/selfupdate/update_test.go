@@ -113,3 +113,49 @@ func TestInstallCandidate(t *testing.T) {
 		t.Fatal("verified executable missing")
 	}
 }
+
+func TestReleaseRetriesOnlyFailedDestinations(t *testing.T) {
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	calls := map[string]int{}
+	tag := "v2.0.0"
+	http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
+		calls[r.Host]++
+		status := 200
+		if r.Host == "generic" && calls[r.Host] == 1 {
+			status = 503
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"tag_name":%q}`, tag)))}, nil
+	})
+	dir := t.TempDir()
+	cfg := map[string]string{"CACHE_LOCATION": dir, "UPDATE_CHECK": "notify", "GLOBAL_DISCORD_WEBHOOK": "https://discord/secret", "GLOBAL_GENERIC_WEBHOOK": "https://generic/secret"}
+	run := func() error { return check(context.Background(), cfg, "2.0.0-rc.7", false, false, true, "") }
+	if run() == nil {
+		t.Fatal("missing webhook error")
+	}
+	for range 2 {
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls["discord"] != 1 || calls["generic"] != 2 {
+		t.Fatal(calls)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "release-v2.json"))
+	if err != nil || bytes.Contains(raw, []byte("secret")) {
+		t.Fatal("unsafe or absent cache", err)
+	}
+	tag = "v2.0.1"
+	if err := run(); err != nil || calls["discord"] != 2 || calls["generic"] != 3 {
+		t.Fatal(err, calls)
+	}
+	cfg["UPDATE_CHECK_UID"] = fmt.Sprint(os.Geteuid() + 1)
+	tag = "v2.0.2"
+	if err := run(); err != nil || calls["api.github.com"] != 4 {
+		t.Fatal(err, calls)
+	}
+	cfg["UPDATE_CHECK_UID"] = fmt.Sprint(os.Geteuid())
+	if err := run(); err != nil || calls["discord"] != 3 {
+		t.Fatal(err, calls)
+	}
+}

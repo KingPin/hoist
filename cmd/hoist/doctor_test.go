@@ -55,13 +55,15 @@ esac`,
 	}
 	cache := filepath.Join(dir, "cache")
 	opts := config.Options{"CONFIG": cfg, "CACHE_LOCATION": cache, "GLOBAL_GENERIC_WEBHOOK": "https://example.invalid/private"}
+	opts["UPDATE_CHECK"] = "notify"
+	opts["UPDATE_CHECK_UID"] = fmt.Sprint(os.Geteuid())
 	client := docker.Client{Binary: filepath.Join(dir, "docker"), Timeout: time.Second}
 	findings, err := doctor(context.Background(), client, opts)
 	if err != nil {
 		t.Fatal(err, findings)
 	}
 	text := fmt.Sprint(findings)
-	for _, want := range []string{"one/app", "1 discovered service, 1 selected service", "no health check", "rollback", "0600", "linux/amd64"} {
+	for _, want := range []string{"automatic Hoist release checks enabled", "one/app", "1 discovered service, 1 selected service", "no health check", "rollback", "0600", "linux/amd64"} {
 		if !strings.Contains(text, want) {
 			t.Error(want, findings)
 		}
@@ -87,7 +89,11 @@ esac`,
 	if err := os.WriteFile(history, []byte("malformed"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	opts["UPDATE_CHECK_UID"] = fmt.Sprint(os.Geteuid() + 1)
 	findings, err = doctor(context.Background(), client, opts)
+	if !strings.Contains(fmt.Sprint(findings), "automatic Hoist release checks skipped") {
+		t.Error(findings)
+	}
 	if !strings.Contains(fmt.Sprint(findings), "unreadable deployment history") {
 		t.Error(findings)
 	}

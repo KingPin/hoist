@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,5 +81,45 @@ func TestFailureReasonInServiceWebhooks(t *testing.T) {
 	}
 	if calls != 4 {
 		t.Fatal(calls)
+	}
+}
+
+func TestDiscordAccountFooter(t *testing.T) {
+	cfg := map[string]string{"HOIST_HOSTNAME": "node", "GLOBAL_DISCORD_WEBHOOK": "https://discord"}
+	const base = "Powered by Hoist • node"
+	want := base
+	calls := 0
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Embeds []struct{ Footer struct{ Text string } }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Embeds) != 1 || body.Embeds[0].Footer.Text != want {
+			t.Errorf("want %q, got %+v", want, body)
+		}
+		calls++
+	})
+	ctx := context.Background()
+	if _, err := Test(ctx, cfg, "discord"); err != nil {
+		t.Fatal(err)
+	}
+	cfg["DISCORD_ACCOUNT"] = "media"
+	want = base + " • media"
+	if err := Release(ctx, cfg, "2.0.0", "2.1.0", "https://example.org", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg["DISCORD_ACCOUNT"] = "auto"
+	uid := fmt.Sprint(os.Geteuid())
+	want = base + " • " + uid
+	if u, err := user.LookupId(uid); err == nil && u.Username != "" {
+		want = base + " • " + u.Username
+	}
+	cfg["CACHE_LOCATION"] = t.TempDir()
+	cfg["WEBHOOK_ROLLUP"] = "true"
+	cfg["WEBHOOK_ROLLUP_CHANNELS"] = "discord"
+	if err := Deliver(ctx, cfg, []Event{{Key: "app", Status: "update_success"}}); err != nil || calls != 3 {
+		t.Fatal(err, calls)
 	}
 }

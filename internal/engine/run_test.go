@@ -180,3 +180,59 @@ func TestDiscoveryBeforeFiltering(t *testing.T) {
 		t.Fatal(found, rows, err)
 	}
 }
+
+func TestUnattendedLimits(t *testing.T) {
+	for _, tc := range []struct {
+		group, fail bool
+		want        Outcome
+		deployments int32
+	}{
+		{true, false, "update_limit", 0},
+		{false, false, "update_limit", 1},
+		{false, true, "circuit_open", 2}, // failed deployment and rollback
+	} {
+		f, o := fixture(t)
+		if !tc.group {
+			for _, s := range f.services {
+				delete(s.Labels, "com.sumguy.hoist.group")
+			}
+		}
+		if tc.fail {
+			f.unhealthy = true
+			o["MAX_CONSECUTIVE_FAILURES"] = "1"
+		} else {
+			o["MAX_UPDATES_PER_RUN"] = "1"
+		}
+		rows, err := Run(context.Background(), f, o)
+		if (err != nil) != tc.fail || f.deploys.Load() != tc.deployments || (rows[0].Status != tc.want && rows[1].Status != tc.want) || tc.group && rows[0].Status != rows[1].Status {
+			t.Fatalf("%+v: %s %s deploys=%d err=%v", tc, rows[0].Status, rows[1].Status, f.deploys.Load(), err)
+		}
+	}
+}
+
+type intermittentDeploy struct{ *fake }
+
+func (f intermittentDeploy) Deploy(context.Context, docker.Service, docker.Image) error {
+	if f.deploys.Add(1) == 2 {
+		return nil
+	}
+	return errors.New("deploy failed")
+}
+
+func TestCircuitResetsOnSuccess(t *testing.T) {
+	f, o := fixture(t)
+	o["ROLLBACK_DEFAULT"] = "false"
+	o["MAX_CONSECUTIVE_FAILURES"] = "2"
+	f.services = nil
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		f.services = append(f.services, docker.Service{Project: name, Name: name, WorkDir: o["CACHE_LOCATION"], Image: name, Current: docker.Image{ID: "old"}, Replicas: []docker.Container{{Name: name}}, Labels: map[string]string{"com.sumguy.hoist.update": "true"}})
+	}
+	rows, err := Run(context.Background(), intermittentDeploy{f}, o)
+	counts := map[Outcome]int{}
+	for _, r := range rows {
+		counts[r.Status]++
+	}
+	if err == nil || f.deploys.Load() != 4 || counts[Updated] != 1 || counts[UpdateFailed] != 3 || counts[CircuitOpen] != 1 {
+		t.Fatal(counts, err)
+	}
+}

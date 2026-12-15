@@ -73,6 +73,17 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		add("configuration", "ok", "using defaults and overrides")
 	}
 
+	if owner := o["UPDATE_CHECK_UID"]; owner != "" {
+		uid := os.Geteuid()
+		switch {
+		case o["UPDATE_CHECK"] == "off":
+			add("self-update", "ok", "automatic Hoist release checks disabled by UPDATE_CHECK=off")
+		case o.ChecksReleases(uid):
+			add("self-update", "ok", fmt.Sprintf("automatic Hoist release checks enabled for UID %d (%s)", uid, o["UPDATE_CHECK"]))
+		default:
+			add("self-update", "ok", fmt.Sprintf("automatic Hoist release checks skipped for UID %d, assigned to UID %s", uid, owner))
+		}
+	}
 	if config.True(o["PRUNE_IMAGES"]) {
 		add("pruning", "warning", "PRUNE_IMAGES enables daemon-wide pruning")
 	}

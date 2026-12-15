@@ -352,6 +352,10 @@ func human(s string) string {
 		return "Previously rejected image"
 	case "minimum_age":
 		return "Waiting for minimum age"
+	case "update_limit":
+		return "Deferred by update limit"
+	case "circuit_open":
+		return "Deferred after consecutive failures"
 	case "group_aborted":
 		return "Group blocked"
 	case "not_compose_managed":
@@ -545,7 +549,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		}
 		text += fmt.Sprintf(" · %d up to date", counts["no_change"])
 	}
-	for _, k := range strings.Fields("available unknown blocked paused outside_window constraint_blocked group_aborted minimum_age cooldown known_bad update_failed unhealthy manual_rollback peer_checked not_compose_managed") {
+	for _, k := range strings.Fields("available unknown blocked paused outside_window constraint_blocked group_aborted update_limit circuit_open minimum_age cooldown known_bad update_failed unhealthy manual_rollback peer_checked not_compose_managed") {
 		if counts[k] > 0 {
 			text += fmt.Sprintf(" · %d %s", counts[k], strings.ReplaceAll(k, "_", "-"))
 		}

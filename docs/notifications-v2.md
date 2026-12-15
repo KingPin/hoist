@@ -56,6 +56,21 @@ Switching rollup mode in RC4 preserves queued messages when the service, endpoin
 
 Individual service notifications include project, service, versions, replica count, health, duration and recovery details when available. RC5 includes a brief reason for newly blocked or failed operations. It avoids raw Docker output, hook commands and file paths. Earlier queued events may lack a reason. The generic webhook keeps its existing image fields and adds optional `failure`, `host`, `project`, `service`, `replicas`, `health`, `duration_ms`, `recovery`, `rollback_available` and `release_url` fields. Consumers should accept additional fields and the new event types `notification_test` and `update_recovered`. Hoist links to the GitHub releases index only when the OCI source matches the GitHub owner and repository of a `ghcr.io/owner/repository` image. It does not infer a release tag from a version string.
 
+## Discord account names
+
+When several rootless Docker accounts share a Discord channel, set
+`DISCORD_ACCOUNT=auto` in each account’s configuration. Hoist appends the
+effective Unix username to the footer, for example **Powered by Hoist • node • media**.
+If lookup fails, Hoist uses the numeric UID. This identifies the account
+sending the message, even when Docker targets a remote daemon.
+
+Use an alias such as `DISCORD_ACCOUNT=media` to keep the login name private.
+Omit the setting to show only the host. The suffix appears on all Discord
+destinations, including service-specific webhooks, summaries, retries, tests
+and Hoist release alerts. Other channels are unchanged. See the
+[unattended run settings](v2-operations.md#unattended-runs) to designate one
+account for release checks while keeping each account’s state separate.
+
 ## Discord delivery and rate limits
 
 RC4 shares a Discord webhook's pacing across services in the same delivery pass. It honors [Discord retry and reset delays](https://docs.discord.com/developers/topics/rate-limits), including global limits. An HTTP 429 allows two retries. Without a usable delay the retries wait one and two seconds. The entire pass has 30 seconds of waiting time in addition to HTTP request timeouts. If the requested delay exceeds the budget or the retries fail, outstanding events stay queued. No other delivery error triggers an immediate retry.
