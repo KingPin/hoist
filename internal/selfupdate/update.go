@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KingPin/hoist/internal/config"
 	"github.com/KingPin/hoist/internal/notify"
 	"github.com/KingPin/hoist/internal/semver"
 )
@@ -29,9 +30,10 @@ const maxBinary = 128 << 20
 type cache struct {
 	Checked           time.Time
 	Version, Notified string
+	Delivered         map[string]string `json:",omitempty"`
 }
 
-func Check(ctx context.Context, cfg map[string]string, version string, explicit, force, refresh bool) error {
+func Check(ctx context.Context, cfg config.Options, version string, explicit, force, refresh bool) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -43,8 +45,8 @@ func Check(ctx context.Context, cfg map[string]string, version string, explicit,
 	return check(ctx, cfg, version, explicit, force, refresh, bin)
 }
 
-func check(ctx context.Context, cfg map[string]string, version string, explicit, force, refresh bool, bin string) error {
-	if !explicit && cfg["UPDATE_CHECK"] == "off" {
+func check(ctx context.Context, cfg config.Options, version string, explicit, force, refresh bool, bin string) error {
+	if !explicit && !cfg.ChecksReleases(os.Geteuid()) {
 		return nil
 	}
 	dir := cfg["CACHE_LOCATION"]
@@ -84,9 +86,13 @@ func check(ctx context.Context, cfg map[string]string, version string, explicit,
 	var alert error
 	if newer && !explicit && c.Notified != c.Version {
 		log.Printf("Hoist v%s available. Run hoist --update to upgrade.\n", c.Version)
-		alert = notify.Release(ctx, cfg, current, c.Version, link)
+		if c.Delivered == nil {
+			c.Delivered = make(map[string]string)
+		}
+		alert = notify.Release(ctx, cfg, current, c.Version, link, c.Delivered)
 		if alert == nil {
 			c.Notified = c.Version
+			c.Delivered = nil
 		}
 	}
 	if err := save(path, c); err != nil {

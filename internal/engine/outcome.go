@@ -20,6 +20,8 @@ const (
 	Cooldown          Outcome = "cooldown"
 	KnownBad          Outcome = "known_bad"
 	PeerChecked       Outcome = "peer_checked"
+	UpdateLimit       Outcome = "update_limit"
+	CircuitOpen       Outcome = "circuit_open"
 	GroupAborted      Outcome = "group_aborted"
 	Updated           Outcome = "updated"
 	UpdateFailed      Outcome = "update_failed"

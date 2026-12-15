@@ -14,9 +14,16 @@ import (
 // preserves the text representation for config display and legacy adapters.
 type Runtime struct {
 	Mode, Target, Cache, MetricsFile, LogFile, LogFormat, LogLevel string
+	MaxUpdates, MaxFailures                                        int
 	Parallel, PullParallel, DeployParallel, Keep, RetentionDays    int
 	Quiet, JSON, Verbose, NoColor, Prune, BlockUnhealthy, Force    bool
 	MinAge, Cooldown, Stabilize, Timeout, HealthTimeout, Interval  time.Duration
+}
+
+// ChecksReleases reports whether live runs under this effective UID check Hoist itself.
+func (o Options) ChecksReleases(uid int) bool {
+	owner := o["UPDATE_CHECK_UID"]
+	return o["UPDATE_CHECK"] != "off" && (owner == "" || owner == strconv.Itoa(uid))
 }
 
 func (o Options) Runtime() Runtime {
@@ -42,6 +49,14 @@ func (o Options) Runtime() Runtime {
 	}
 	if r.Mode == "live" && True(o["DRY_RUN"]) {
 		r.Mode = "dry-run"
+	}
+	if r.Mode == "live" {
+		r.MaxUpdates = n("MAX_UPDATES_PER_RUN")
+		r.MaxFailures = n("MAX_CONSECUTIVE_FAILURES")
+		// Observe each outcome before starting the next deployment.
+		if r.MaxFailures > 0 {
+			r.DeployParallel = 1
+		}
 	}
 	return r
 }

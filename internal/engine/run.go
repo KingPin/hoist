@@ -188,6 +188,8 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			r.preflight(ctx, preflight, cfg.Mode)
 		}
 	})
+	var budget sync.Mutex
+	remaining, failures := cfg.MaxUpdates, 0
 	// Different credentials for one tag must not race its pull and inspect.
 	pipeline(rows, cfg, func(batch []*Result) {
 		type pull struct {
@@ -249,10 +251,24 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 		}
 	}, func(batch []*Result) {
 		blocked := false
+		needed := 0
 		for _, r := range batch {
+			if r.Status == "" {
+				needed++
+			}
 			if r.Err != nil || r.Status.blocksGroup() {
 				blocked = true
 			}
+		}
+		// Reserve the entire group before starting any member.
+		limited := false
+		if !blocked && cfg.MaxUpdates > 0 {
+			budget.Lock()
+			limited = needed > remaining
+			if !limited {
+				remaining -= needed
+			}
+			budget.Unlock()
 		}
 		for _, r := range batch {
 			if r.Status != "" {
@@ -264,6 +280,14 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 			}
 			if blocked {
 				r.Status = GroupAborted
+				continue
+			}
+			if cfg.MaxFailures > 0 && failures >= cfg.MaxFailures {
+				r.Status = CircuitOpen
+				continue
+			}
+			if limited {
+				r.Status = UpdateLimit
 				continue
 			}
 			lock := projects[r.Service.Project]
@@ -278,6 +302,13 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				}
 			}
 			lock.Unlock()
+			if cfg.MaxFailures > 0 {
+				if r.Err != nil {
+					failures++
+				} else {
+					failures = 0
+				}
+			}
 			if r.Err != nil {
 				blocked = true
 			}

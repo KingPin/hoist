@@ -59,6 +59,52 @@ Run in Bash or Zsh. Registry checks count toward registry limits. Review project
 
 For Prometheus, set `METRICS_FILE` to a dedicated path such as `/var/lib/node_exporter/textfile_collector/hoist.prom`. Create the parent directory with write permission for Hoist. Each live fleet run replaces this file atomically. The gauges cover the last run's success, duration, checked services and discovered containers, deployments, failures and rollbacks. They are per-run values, not cumulative totals. Diagnostics do not write metrics.
 
+### Unattended runs
+
+If root runs Hoist regularly and several rootless Docker accounts use the
+same `/etc/hoist/hoist.conf`, set these options once in that file. Upgrade
+all participating binaries before adding new keys. Older versions reject
+unknown settings.
+
+```ini
+UPDATE_CHECK=notify
+UPDATE_CHECK_UID=0
+DISCORD_ACCOUNT=auto
+MAX_UPDATES_PER_RUN=5
+MAX_CONSECUTIVE_FAILURES=2
+```
+
+Root checks for Hoist releases. Other accounts keep updating their own
+services and sending container alerts. `DISCORD_ACCOUNT=auto` includes the
+sending username on Discord. Omit it to keep login names private.
+Leave `CACHE_LOCATION` unset so each account keeps private state. Anyone
+who can read the shared configuration can read its webhook credentials.
+
+Run `hoist --doctor` as each account to see which UID handles release checks.
+Use a different numeric UID for another scheduled account, or omit
+`UPDATE_CHECK_UID` for per-account checks. `UPDATE_CHECK=off` disables
+automatic checks for everyone. Explicit `--update` still works with
+installation permissions.
+
+Hoist remembers release alerts in `release-v2.json` within each cache.
+After a partial delivery, the next live check retries failed destinations
+and skips successful ones for that version and endpoint. A forced refresh
+preserves this record. Separate or cleared caches can still send duplicates.
+Use `--doctor` to check for duplicate schedules and compare `CACHE_LOCATION`
+in `--show-config` under each scheduled account.
+
+Two optional limits apply to live service updates. Both default to zero
+(disabled) and reset each run. Manual retries and rollbacks remain available.
+
+- `MAX_UPDATES_PER_RUN=5` reserves up to five service deployments in readiness
+  order. Replicas count once. A group that cannot fit is deferred as
+  `update_limit`. Size the cap for the largest group or it may never run.
+  Failed attempts and unused slots in an aborted group remain reserved.
+- `MAX_CONSECUTIVE_FAILURES=2` serializes deployments while allowing parallel
+  pulls. After two consecutive deployment failures, remaining eligible services
+  report `circuit_open`. A successful update resets the count. A failed update
+  counts even when rollback succeeds. Preflight and pull errors do not count.
+
 ### Safety settings
 
 ```yaml

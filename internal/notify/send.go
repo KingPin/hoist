@@ -458,7 +458,7 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 		if batch[0].queued {
 			title = "Queued · " + title
 		}
-		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": "Powered by Hoist • " + clip(host, 128)}}
+		embed := obj{"title": title, "timestamp": ts, "color": color, "footer": obj{"text": discordFooter(host, cfg["DISCORD_ACCOUNT"])}}
 		if d.Rollup || e.Status == "self_update_available" || e.Status == "notification_test" {
 			embed["description"] = msg
 		} else {
@@ -511,7 +511,7 @@ func send(ctx context.Context, cfg map[string]string, d destination, batch []pen
 }
 
 // Release uses the three global channels supported by v1 update checks.
-func Release(ctx context.Context, cfg map[string]string, current, version, link string) error {
+func Release(ctx context.Context, cfg map[string]string, current, version, link string, delivered map[string]string) error {
 	e := Event{Status: "self_update_available", OldVersion: current, NewVersion: version, Image: link}
 	var errs []error
 	policy, err := parsePolicy(cfg)
@@ -523,8 +523,14 @@ func Release(ctx context.Context, cfg map[string]string, current, version, link 
 			continue
 		}
 		if endpoint := cfg["GLOBAL_"+strings.ToUpper(ch)+"_WEBHOOK"]; endpoint != "" {
+			key := hash([]string{version, endpoint})
+			if delivered[ch] == key {
+				continue
+			}
 			if err := send(ctx, cfg, destination{Channel: ch, Endpoint: endpoint}, []pending{{Event: e}}, &discordLimits{}); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", ch, err))
+			} else {
+				delivered[ch] = key
 			}
 		}
 	}

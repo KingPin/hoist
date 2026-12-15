@@ -2,9 +2,28 @@ package notify
 
 import (
 	"fmt"
+	"os"
+	"os/user"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 )
+
+func discordFooter(host, account string) string {
+	if account == "auto" {
+		account = strconv.Itoa(os.Geteuid())
+		if u, err := user.LookupId(account); err == nil && u.Username != "" {
+			account = u.Username
+		}
+	}
+	footer := "Powered by Hoist"
+	for _, part := range []string{host, account} {
+		if part != "" {
+			footer += " • " + clip(part, 128)
+		}
+	}
+	return footer
+}
 
 func discordStatus(status string) string {
 	switch status {
