@@ -24,7 +24,7 @@ This is a single self-contained playbook, not a role — copy it into your own A
 ansible-playbook -i inventory.example.ini playbook.yml --become
 ```
 
-After the pinned prerelease is available, the default run shows the preview only. Review its service selection, pause existing schedules and save your old schedule files before applying. An existing timer or cron entry would otherwise run the replacement binary immediately at its next tick.
+The default run shows the preview only. Review its service selection, pause existing schedules and save your old schedule files before applying. An existing timer or cron entry would otherwise run the replacement binary immediately at its next tick.
 
 ```bash
 ansible-playbook -i inventory.example.ini playbook.yml --become -e hoist_apply=true
@@ -36,7 +36,7 @@ For unattended operation add `-e hoist_install_schedule=true` only after verifyi
 
 | Variable | Default | Description |
 |---|---|---|
-| `hoist_version` | `v2.0.0-rc.1` | Explicit v2 release tag. |
+| `hoist_version` | `v2.1.0` | Explicit v2 release tag. |
 | `hoist_sha256` | Release checksum URL | Optional trusted `sha256:<hex>` override specific to each host architecture. |
 | `hoist_install_dir` | `/usr/local/bin` | Where the binary lands. |
 | `hoist_config_dir` | `/etc/hoist` | Where `hoist.conf` is rendered. |
@@ -59,14 +59,14 @@ For unattended operation add `-e hoist_install_schedule=true` only after verifyi
 Pin both the tag and the checksum to lock the binary fully:
 
 ```yaml
-hoist_version: v2.0.0-rc.1
+hoist_version: v2.1.0
 hoist_sha256: "sha256:<copy from hoist-linux-amd64.sha256 release asset>"
 ```
 
 Grab the hash with:
 
 ```bash
-curl -fsSL https://github.com/KingPin/hoist/releases/download/v2.0.0-rc.1/hoist-linux-amd64.sha256 | awk '{print $1}'
+curl -fsSL https://github.com/KingPin/hoist/releases/download/v2.1.0/hoist-linux-amd64.sha256 | awk '{print $1}'
 ```
 
 Then prefix it with `sha256:` in your variable.

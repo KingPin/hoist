@@ -58,7 +58,7 @@ Global webhooks fire for any container with `update` or `notify` enabled that ha
 The default installer selects Go v2. To install Bash v1.9.2, review the installer and pin the script release explicitly. Use a separate installation directory if you also have Go installed.
 
 ```bash
-curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0/install.sh
+curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.1.0/install.sh
 less install.sh
 HOIST_VERSION=v1.9.2 bash install.sh
 ```

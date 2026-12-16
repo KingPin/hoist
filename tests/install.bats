@@ -3,7 +3,7 @@
 setup(){
  unset HOIST_CONFIG HOIST_TEST_ASSET
  export INSTALL_DIR="$BATS_TEST_TMPDIR/bin" CONFIG_DIR="$BATS_TEST_TMPDIR/etc"
- export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.0.0
+ export HOIST_NONINTERACTIVE=1 HOIST_VERSION=v2.1.0
  mkdir "$INSTALL_DIR" "$CONFIG_DIR"
  export PATH="$INSTALL_DIR:$PATH"
  cat >"$INSTALL_DIR/curl" <<'CURL'
@@ -138,7 +138,7 @@ CURL
     LATEST_TAG=v1.9.2 run bash "$installer"
     [ "$status" -eq 0 ]
     grep -qx hoist.sh "$CONFIG_DIR/downloads"
-    LATEST_TAG=v2.0.0 run bash "$installer"
+    LATEST_TAG=v2.1.0 run bash "$installer"
     [ "$status" -eq 0 ]
     grep -Eq '^hoist-(linux|darwin)-(amd64|arm64)$' "$CONFIG_DIR/downloads"
     echo binary > "$INSTALL_DIR/hoist"
