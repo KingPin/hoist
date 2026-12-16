@@ -75,7 +75,7 @@ func migrate(src, dst string) (func(), error) {
 	}()
 	for _, e := range entries {
 		name := e.Name()
-		if name != "delivery-v2.json" && name != "release-v2.json" &&
+		if name != "holds.json" && name != "delivery-v2.json" && name != "release-v2.json" &&
 			!(strings.HasSuffix(name, ".json") && (strings.HasPrefix(name, "history-") || strings.HasPrefix(name, "service-"))) {
 			continue
 		}

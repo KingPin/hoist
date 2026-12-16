@@ -14,6 +14,7 @@ import (
 
 type PlanEntry struct {
 	policy         policy
+	HoldUntil      time.Time
 	Service        docker.Service
 	Key            string
 	Labels         map[string]string
@@ -80,6 +81,7 @@ func filter(value string) map[string]bool {
 }
 
 func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanEntry {
+	holds, holdErr := state.ReadHolds(opts["CACHE_LOCATION"])
 	cfg := opts.Runtime()
 	only, exclude := filter(opts["ONLY"]), filter(opts["EXCLUDE"])
 	seen := map[string]bool{}
@@ -106,6 +108,11 @@ func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanE
 			p.block(errors.New(s.Invalid))
 		case len(selected) != len(s.Replicas):
 			p.block(errors.New("partial replica selection"))
+		case holdErr != nil:
+			p.block(holdErr)
+		case now.Before(holds[p.Key]):
+			p.Status = Paused
+			p.HoldUntil = holds[p.Key]
 		case paused(l["pause_until"], now):
 			p.Status = Paused
 		}
@@ -124,4 +131,51 @@ func Plan(services []docker.Service, opts config.Options, now time.Time) []PlanE
 		}
 	}
 	return plan
+}
+
+type HoldResult struct {
+	Target string     `json:"target"`
+	Until  *time.Time `json:"until"`
+}
+
+// SetHold requires the same state lock as a live run.
+func SetHold(services []docker.Service, o config.Options, now time.Time) (HoldResult, error) {
+	cfg := o.Runtime()
+	var result HoldResult
+	var key string
+	for _, s := range services {
+		target := s.Project + "/" + s.Name
+		if s.Name == "" || s.Project == "" || (s.Name != cfg.Target && target != cfg.Target) {
+			continue
+		}
+		if key != "" {
+			return result, errors.New("ambiguous service, specify project/service")
+		}
+		key = state.Key(s.Project, s.WorkDir, s.Name)
+		result.Target = target
+	}
+	if key == "" {
+		return result, errors.New("no matching running Compose service")
+	}
+	holds, err := state.ReadHolds(cfg.Cache)
+	if err != nil {
+		return result, err
+	}
+	for k, until := range holds {
+		if !now.Before(until) {
+			delete(holds, k)
+		}
+	}
+	if cfg.Mode == "hold" {
+		d, err := time.ParseDuration(o["FOR"])
+		if err != nil || d <= 0 {
+			return result, errors.New("invalid hold duration")
+		}
+		until := now.Add(d).UTC()
+		holds[key] = until
+		result.Until = &until
+	} else {
+		delete(holds, key)
+	}
+	return result, state.WriteHolds(cfg.Cache, holds)
 }

@@ -18,6 +18,7 @@ func TestSharedPreflight(t *testing.T) {
  case "$*" in
  "compose "*"config --format json") echo '{"services":{"web":{"image":"app:latest"},"db":{"image":"db:latest","platform":"linux/arm64"}}}';;
  "compose "*"config --hash web") echo "web stable";;
+ "compose version --short") echo "v2.32.0";;
  "compose "*"config --hash db") echo "db ${HASH:-stable}";;
  "compose "*"ps --all -q web") echo aaa;;
  "compose "*"ps --all -q db") echo "${ID:-bbb}";;
@@ -38,8 +39,9 @@ func TestSharedPreflight(t *testing.T) {
 	if db.Platform != "linux/arm64" {
 		t.Fatal("wrong sibling platform")
 	}
+	db.Labels[compose+"version"] = "2.31.0"
 	t.Setenv("HASH", "drift")
-	if err := check(ctx, &db); err == nil || db.prepared {
+	if err := check(ctx, &db); err == nil || !strings.Contains(err.Error(), "config --hash") || !strings.Contains(err.Error(), "Created with Compose 2.31.0, now using v2.32.0") || db.prepared {
 		t.Fatal("reused service hash")
 	}
 	t.Setenv("HASH", "stable")

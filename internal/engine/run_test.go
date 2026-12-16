@@ -236,3 +236,39 @@ func TestCircuitResetsOnSuccess(t *testing.T) {
 		t.Fatal(counts, err)
 	}
 }
+
+func TestTemporaryHold(t *testing.T) {
+	f, o := fixture(t)
+	now := time.Now()
+	o["HOLD"] = "b"
+	o["FOR"] = "1h"
+	if _, err := SetHold(f.services, o, now); err != nil {
+		t.Fatal(err)
+	}
+	delete(o, "HOLD")
+	delete(o, "FOR")
+	rows, err := Run(context.Background(), f, o)
+	if err != nil || rows[1].Status != Paused || f.deploys.Load() != 0 || f.pulls.Load() != 1 {
+		t.Fatal(rows, err)
+	}
+	if Plan(f.services, o, now.Add(time.Hour))[1].Status != "" {
+		t.Fatal("expired hold")
+	}
+	o["UNHOLD"] = "b"
+	if _, err := SetHold(append(f.services, f.services[1]), o, now); err == nil {
+		t.Fatal("ambiguous target")
+	}
+	o["UNHOLD"] = "b/b"
+	if _, err := SetHold(f.services, o, now); err != nil {
+		t.Fatal(err)
+	}
+	if Plan(f.services, o, now)[1].Status != "" {
+		t.Fatal("still held")
+	}
+	if err := os.WriteFile(filepath.Join(o["CACHE_LOCATION"], "holds.json"), []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if Plan(f.services, o, now)[1].Status != Blocked {
+		t.Fatal("unreadable holds must block deployment")
+	}
+}

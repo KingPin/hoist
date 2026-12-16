@@ -31,7 +31,7 @@ func (o Options) Seconds(k string) time.Duration {
 
 func defaults() Options {
 	o := Options{
-		"MAX_UPDATES_PER_RUN": "0", "MAX_CONSECUTIVE_FAILURES": "0", "UPDATE_CHECK_UID": "",
+		"MIN_FREE_SPACE_MB": "0", "MAX_UPDATES_PER_RUN": "0", "MAX_CONSECUTIVE_FAILURES": "0", "UPDATE_CHECK_UID": "",
 		"KEEP_PREVIOUS_IMAGES": "2", "IMAGE_RETENTION_DAYS": "7", "BLOCK_UNHEALTHY": "true", "HEALTHCHECK_STABILIZE": "0s", "MIN_AGE": "0s", "COOLDOWN": "0s",
 		"NOTIFY_FAILURES_ONLY": "false", "NOTIFY_RECOVERY": "false", "NOTIFY_COOLDOWN": "0s", "NOTIFY_POLICIES": "", "METRICS_FILE": "", "LOG_FORMAT": "text", "LOG_LEVEL": "info",
 		"PULL_PARALLEL": "0", "DEPLOY_PARALLEL": "0", "PARALLEL": "1", "DOCKER_BINARY": "docker", "PRUNE_IMAGES": "false", "SUMMARY_LIST_NAMES": "true", "CURL_TIMEOUT": "30", "WEBHOOK_ROLLUP_CHANNELS": "discord,slack,generic", "HEALTHCHECK_TIMEOUT": "120", "HEALTHCHECK_INTERVAL": "2", "UPDATE_CHECK": "notify", "UPDATE_CHECK_CACHE_TTL": "21600", "OPERATION_TIMEOUT": "600"}
@@ -87,7 +87,7 @@ func Parse(args []string, executable string) (Options, error) {
 					return nil, errors.New("empty action")
 				}
 			}
-		case "--rollback", "--retry", "--config", "--parallel", "--tag", "--only", "--exclude", "--schedule", "--user", "--scope", "--backend", "--docker-host":
+		case "--hold", "--unhold", "--for", "--rollback", "--retry", "--config", "--parallel", "--tag", "--only", "--exclude", "--schedule", "--user", "--scope", "--backend", "--docker-host":
 			if !eq && i+1 < len(args) {
 				i++
 				v = args[i]
@@ -161,6 +161,8 @@ func Parse(args []string, executable string) (Options, error) {
 	return o, nil
 }
 
+var settingName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]{0,63}$`)
+
 func (o Options) load(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -175,6 +177,9 @@ func (o Options) load(path string) error {
 		}
 		key, raw, eq := strings.Cut(line, "=")
 		_, known := o[key]
+		if eq && !known && key != "CACHE_LOCATION" && settingName.MatchString(key) {
+			return fmt.Errorf("%s line %d: unknown setting %s (check spelling and Hoist version)", path, n, key)
+		}
 		v, ok := value(raw)
 		if !eq || (!known && key != "CACHE_LOCATION") || !ok {
 			return fmt.Errorf("%s line %d: unsupported assignment or shell expression", path, n)
@@ -238,7 +243,7 @@ func (o Options) validate() error {
 		}
 		o["UPDATE_CHECK_UID"] = strconv.FormatUint(n, 10)
 	}
-	for _, k := range strings.Fields("MAX_UPDATES_PER_RUN MAX_CONSECUTIVE_FAILURES PULL_PARALLEL DEPLOY_PARALLEL PARALLEL UPDATE_CHECK_CACHE_TTL") {
+	for _, k := range strings.Fields("MIN_FREE_SPACE_MB MAX_UPDATES_PER_RUN MAX_CONSECUTIVE_FAILURES PULL_PARALLEL DEPLOY_PARALLEL PARALLEL UPDATE_CHECK_CACHE_TTL") {
 		if _, err := strconv.ParseUint(o[k], 10, 31); err != nil {
 			return fmt.Errorf("invalid %s", k)
 		}

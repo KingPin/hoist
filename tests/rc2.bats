@@ -172,7 +172,7 @@ setup() {
         PREFLIGHT=drift run --separate-stderr "$HOIST_BIN" "$mode"
         [ "$status" = 1 ]
         [ "$(grep -c 'Compose image mismatch' <<<"$stderr")" = 1 ]
-        [[ "$output" != *"Compose image mismatch"* && "$stderr" == *"demo/web"* ]]
+        [[ "$output" != *"Compose image mismatch"* && "$stderr" == *"demo/web"* && "$stderr" == *"config --images"* ]]
     done
     FAIL_PS=1 run --separate-stderr "$HOIST_BIN" --dry-run
     [ "$status" = 1 ]
@@ -193,4 +193,31 @@ setup() {
     run "$HOIST_BIN" --check --exclude web --json
     jq -e '.services == [] and .summary == {discovered:1, filtered:1, selected:0, checked:0, disabled:0, local_build:0}' <<< "$output"
     [ ! -e "$HOME/cache" ]
+}
+
+@test "temporary holds persist across invocations without pulling or overriding label pauses" {
+    run "$HOIST_BIN" --hold web --for 24h --json
+    [ "$status" = 0 ]
+    jq -e '.target=="demo/web" and .until!=null' <<< "$output"
+    run "$HOIST_BIN" --explain --json
+    [ "$status" = 0 ]
+    jq -e '.services[0] | .status=="paused" and (.reason | startswith("Temporary hold until"))' <<< "$output"
+    "$HOIST_BIN"
+    "$HOIST_BIN" --unhold demo/web
+    PAUSED=2099-01-01 "$HOIST_BIN"
+    ! grep -q '^pull ' "$HOME/calls"
+    "$HOIST_BIN"
+    [ -e "$HOME/up" ]
+}
+
+@test "disk threshold blocks pulls before transfer" {
+    echo MIN_FREE_SPACE_MB=2147483647 >> "$HOIST_CONFIG"
+    run --separate-stderr "$HOIST_BIN" --doctor --json
+    [ "$status" = 1 ]
+    jq -e 'any(.[]; .check=="disk" and .status=="error")' <<< "$output"
+    run --separate-stderr "$HOIST_BIN" --json
+    [ "$status" = 1 ]
+    jq -e '.summary.checked==0 and .services[0].status=="blocked" and (.services[0].reason | contains("Docker free space"))' <<< "$output"
+    ! grep -q '^pull ' "$HOME/calls"
+    [ ! -e "$HOME/up" ]
 }

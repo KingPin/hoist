@@ -98,6 +98,8 @@ CURL
 
 @test "real Go binary validates legacy config before a simulated schedule upgrade and rollback" {
  [[ -n ${HOIST_BIN:-} ]] || skip "set HOIST_BIN to the built Go binary"
+ HOIST_VERSION=$("$HOIST_BIN" --version)
+ export HOIST_VERSION="${HOIST_VERSION#hoist }"
  export HOIST_TEST_ASSET="$HOIST_BIN" HOIST_CONFIG="$CONFIG_DIR/hoist.conf"
  export HOME="$BATS_TEST_TMPDIR" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
  export DOCKER_BINARY="$BATS_TEST_DIRNAME/fixtures/docker"

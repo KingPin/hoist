@@ -2,6 +2,34 @@
 
 Hoist v2 is the stable Go release. The Bash v1 updater cannot install Go binaries. **Treat a normal invocation as a live update.** Keep it off production schedules until isolated Compose tests and an upgrade and downgrade rehearsal pass for your environment. Use a dedicated Docker context that targets a disposable daemon, test credentials and a copy of the intended configuration. Confirm the endpoint before testing.
 
+## Upgrading to v2.1
+
+Keep the v2.0 config in place until every scheduled account reports v2.1 or newer with `hoist --version`. Older binaries reject unknown settings before they can run `--update`. If that happens, comment out the new keys, check the file with `hoist --check-config`, then upgrade. Keep the old config for rollback. Version 2.1 identifies unknown setting names and line numbers without printing their values.
+
+### Temporary holds
+
+Run these commands as the account that owns the schedule. Use the same Docker context and state directory.
+
+```sh
+hoist --hold plex --for 24h
+hoist --explain
+hoist --unhold media/plex
+```
+
+Use a unique running Compose service name or qualify it as `project/service`. A hold applies to all replicas of the service in that project and working directory. It persists in `holds.json` across restarts. Choose a positive duration up to 8760h, such as `30m` or `1h30m`. Repeating the command replaces the expiry. Hoist resumes eligibility on the first run at or after expiry.
+
+A held service shows as `paused` with its UTC expiry. Hoist skips registry checks and pulls for that service, blocks manual retries and rollbacks, and prevents its selected update group from deploying. Other group members can still pull. Clearing the hold leaves the Compose `pause_until` label intact. Older versions ignore CLI holds.
+
+### Unattended runs
+
+- Set `MIN_FREE_SPACE_MB=2048` to require 2,048 MB available before each image pull. The default is zero, which disables this check. Use `hoist --doctor` to verify it. A low reading, a remote endpoint or an inaccessible Docker data directory blocks the pull. Use this only with a local Unix socket where DockerRootDir is visible on the same filesystem as the image data. VM-backed Docker, forwarded sockets and separate containerd storage can give misleading readings. This threshold reserves no space. Allow room for decompression and simultaneous pulls.
+- `MAX_UPDATES_PER_RUN=5` caps service deployments per invocation. Groups must fit together. `MAX_CONSECUTIVE_FAILURES=2` serializes deployments and stops further deployments after two consecutive deployment failures. Both default to zero. Each scheduled account has its own limits.
+- With a shared config, `UPDATE_CHECK_UID=0` assigns automatic release checks to root. Root must actually run Hoist. Use `DISCORD_ACCOUNT=auto` to identify the account in Discord footers. Each account keeps private state. When only some release destinations succeed, retries skip those already delivered.
+
+### Investigating Compose drift
+
+Use `hoist --explain --verbose` to identify the project, ordered files and affected service. Run Compose from the original working directory with the same project, files, profiles and environment. Use `docker compose config --services` for a missing service, `docker compose config --images` for a changed image, or `docker compose config --hash SERVICE` for a changed hash. Hoist reports differing Compose versions when available. A hash alone cannot identify which field changed. Restore the original inputs or review and deploy the intended Compose changes, then rerun `hoist --dry-run`.
+
 ## v2 command guide
 
 Hoist v2 addresses [release audit findings](v2-release-audit.md) in notifications, recovery and installation. Run `hoist --version` first.

@@ -20,7 +20,7 @@ import (
 	"github.com/KingPin/hoist/internal/selfupdate"
 )
 
-var version = "2.0.0"
+var version = "2.1.0"
 
 const usage = `hoist — update or notify about Compose services selected by labels
 
@@ -31,6 +31,8 @@ const usage = `hoist — update or notify about Compose services selected by lab
   --explain             Explain service selection and policy gates
   --check               Compare registry metadata without pulling layers
   --history             List recent attempts (--only project/service)
+  --hold SERVICE --for 24h    Pause updates for a service or project/service
+  --unhold SERVICE            Remove a temporary hold
   --rollback PROJECT/SERVICE   Restore previous local image after confirmation
   --retry PROJECT/SERVICE      Retry a suppressed image after confirmation
   --force               Skip confirmation for a targeted action or self-update
@@ -116,6 +118,7 @@ func isTerminal(f *os.File) bool {
 
 func execute(ctx context.Context, client docker.Client, opts config.Options) error {
 	cfg := opts.Runtime()
+	client.MinFreeSpaceMB = cfg.MinFreeSpaceMB
 	_, disabled := os.LookupEnv("NO_COLOR")
 	color := !cfg.NoColor && !disabled && os.Getenv("TERM") != "dumb"
 	u := &output{cfg: cfg, start: time.Now(), color: color && isTerminal(os.Stdout), errorColor: color && isTerminal(os.Stderr)}
@@ -148,7 +151,7 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			fmt.Println("[dry-run] would check for a verified release and replace the executable")
 			return nil
 		}
-	case "live", "retry-notify":
+	case "live", "retry-notify", "hold", "unhold":
 	default:
 		return errors.New("unsupported operation")
 	}
@@ -168,6 +171,27 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 	}
 	defer release()
 	cfg.Cache = opts["CACHE_LOCATION"]
+	if cfg.Mode == "hold" || cfg.Mode == "unhold" {
+		services, err := client.Discover(ctx)
+		if err != nil {
+			return err
+		}
+		result, err := engine.SetHold(services, opts, time.Now())
+		if err != nil {
+			return err
+		}
+		if cfg.JSON {
+			return json.NewEncoder(os.Stdout).Encode(result)
+		}
+		if !cfg.Quiet {
+			if result.Until == nil {
+				fmt.Println(result.Target, "temporary hold cleared")
+			} else {
+				fmt.Println(result.Target, "held until", result.Until.Format(time.RFC3339))
+			}
+		}
+		return nil
+	}
 	if cfg.LogFile != "" {
 		f, err := os.OpenFile(cfg.LogFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
 		if err != nil {

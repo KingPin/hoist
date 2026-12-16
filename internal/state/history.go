@@ -44,22 +44,29 @@ func (h History) Write(dir, key string) error {
 func ReadHistory(dir, key string) (History, error) {
 	var h History
 	path := filepath.Join(dir, "history-"+key+".json")
+	err := readJSON(path, "history", &h)
+	return h, err
+}
+
+func readJSON(path, kind string, dst any) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return h, nil
+		return nil
 	}
 	if err != nil {
-		return h, err
+		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
-		return h, errors.New("invalid history file")
+		return errors.New("invalid " + kind + " file")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return h, err
+		return err
 	}
-	err = json.Unmarshal(data, &h)
-	return h, err
+	if json.Unmarshal(data, dst) != nil {
+		return errors.New("invalid " + kind + " file")
+	}
+	return nil
 }
 func Attempts(dir string) ([]Attempt, error) {
 	entries, err := os.ReadDir(dir)
@@ -84,4 +91,28 @@ func Attempts(dir string) ([]Attempt, error) {
 	}
 	slices.SortFunc(out, func(a, b Attempt) int { return b.At.Compare(a.At) })
 	return out, nil
+}
+
+func ReadHolds(dir string) (map[string]time.Time, error) {
+	holds := map[string]time.Time{}
+	if dir == "" {
+		return holds, nil
+	}
+	path := filepath.Join(dir, "holds.json")
+	if err := readJSON(path, "holds", &holds); err != nil {
+		return nil, err
+	}
+	if holds == nil {
+		return nil, errors.New("invalid holds file")
+	}
+	for _, until := range holds {
+		if until.IsZero() {
+			return nil, errors.New("invalid hold expiry")
+		}
+	}
+	return holds, nil
+}
+
+func WriteHolds(dir string, holds map[string]time.Time) error {
+	return write(dir, filepath.Join(dir, "holds.json"), holds)
 }

@@ -16,7 +16,7 @@ func TestMigrate(t *testing.T) {
 	if held || err != nil {
 		t.Fatal(held, err)
 	}
-	for _, name := range []string{"delivery-v2.json", "release-v2.json", "history-a.json", "service-b.json", "unrelated"} {
+	for _, name := range []string{"holds.json", "delivery-v2.json", "release-v2.json", "history-a.json", "service-b.json", "unrelated"} {
 		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +36,7 @@ func TestMigrate(t *testing.T) {
 		if _, held, err := Acquire(dir); !held || err != nil {
 			t.Fatal(held, err)
 		}
-		for _, name := range []string{"delivery-v2.json", "release-v2.json", "history-a.json", "service-b.json"} {
+		for _, name := range []string{"holds.json", "delivery-v2.json", "release-v2.json", "history-a.json", "service-b.json"} {
 			path := filepath.Join(dir, name)
 			if b, err := os.ReadFile(path); err != nil || string(b) != name {
 				t.Fatal(path, err)

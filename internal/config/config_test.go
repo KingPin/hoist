@@ -72,3 +72,30 @@ func TestChannelList(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHoldAndDiskOptions(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "hoist.conf")
+	t.Setenv("HOIST_CONFIG", p)
+	for _, line := range []string{"UNKNOWN_SETTING=secret", "MIN_FREE_SPACE_MB=-1", "MIN_FREE_SPACE_MB=2147483648"} {
+		if err := os.WriteFile(p, []byte(line), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Parse(nil, "hoist")
+		if err == nil || !strings.Contains(err.Error(), strings.Split(line, "=")[0]) || strings.Contains(err.Error(), "secret") {
+			t.Fatal(line, err)
+		}
+	}
+	if err := os.WriteFile(p, []byte("MIN_FREE_SPACE_MB=1024"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{"--hold plex", "--hold plex --for 0s", "--hold plex --for -1h", "--hold plex --for 1h --dry-run", "--for 24h", "--unhold x --for 1h", "--hold x --for 1h --only x", "--hold ../a --for 1m", "--unhold a --check"} {
+		if _, err := Parse(strings.Fields(args), "hoist"); err == nil {
+			t.Error(args)
+		}
+	}
+	for _, args := range []string{"--hold plex --for 24h", "--unhold media/plex"} {
+		if _, err := Parse(strings.Fields(args), "hoist"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
