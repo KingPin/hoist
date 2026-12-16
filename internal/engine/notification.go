@@ -29,6 +29,8 @@ func (r Result) notificationReason() string {
 		return "Operation timed out"
 	case errors.Is(r.Err, context.Canceled):
 		return "Operation canceled"
+	case errors.Is(r.Err, docker.ErrDiskSpace):
+		return docker.ErrDiskSpace.Error()
 	case errors.Is(r.Err, docker.ErrDrift):
 		return "Project changed during the update"
 	case r.VerifiedHealth == "failed":

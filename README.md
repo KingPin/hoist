@@ -4,6 +4,8 @@ Hoist checks running Docker Compose services for newer images. Use labels to cho
 
 **[Go v2.0.0](https://github.com/KingPin/hoist/releases/tag/v2.0.0) is the stable release.** The installer selects Go by default. Bash v1 users must [migrate explicitly](docs/v2-operations.md#try-v2-alongside-v1). To keep using Bash, follow the [v1.9.2 guide](docs/v1-bash.md).
 
+**Building from source?** The [v2.1 upgrade guide](docs/v2-operations.md#upgrading-to-v21) covers temporary service holds, disk checks, deployment limits and shared release alerts. Upgrade every binary that reads a shared config before enabling new keys.
+
 ## Install Hoist v2
 
 Use Linux or macOS on amd64 or arm64 with the Docker CLI, the Compose plugin and access to the intended daemon. The installer needs Bash, curl and either sha256sum or shasum. Building from source requires Go 1.23 or newer.

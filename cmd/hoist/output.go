@@ -58,6 +58,9 @@ func describe(r engine.Result, verbose bool, opts config.Options) serviceView {
 			v.Running++
 		}
 	}
+	if !r.HoldUntil.IsZero() {
+		v.Reason = "Temporary hold until " + r.HoldUntil.Format(time.RFC3339)
+	}
 	if r.Err != nil {
 		v.Reason = r.Err.Error()
 	}
@@ -432,7 +435,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 		}
 		for _, r := range rows {
 			level := slog.LevelInfo
-			if r.Reason != "" {
+			if r.Reason != "" && r.Status != engine.Paused {
 				level = slog.LevelError
 			}
 			u.file.Log(nil, level, "service outcome", "project", r.Project, "service", r.Service, "status", r.Status, "duration_ms", r.Duration, "reason", r.Reason)
@@ -504,7 +507,7 @@ func (u *output) report(rows []serviceView, n int, err error) error {
 			text += fmt.Sprintf(" · %s", elapsed(time.Duration(v.Duration)*time.Millisecond))
 		}
 		level := slog.LevelInfo
-		if v.Status == engine.Blocked || v.Reason != "" && u.cfg.Mode != "explain" && v.Status != engine.OutsideWindow || v.Recovery != "" {
+		if v.Status == engine.Blocked || v.Reason != "" && u.cfg.Mode != "explain" && v.Status != engine.OutsideWindow && v.Status != engine.Paused || v.Recovery != "" {
 			level = slog.LevelError
 		}
 		if u.cfg.Quiet && level < slog.LevelWarn && v.Status != engine.Updated && v.Status != engine.ManualRollback && v.Status != engine.Available {

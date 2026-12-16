@@ -14,7 +14,7 @@ import (
 // preserves the text representation for config display and legacy adapters.
 type Runtime struct {
 	Mode, Target, Cache, MetricsFile, LogFile, LogFormat, LogLevel string
-	MaxUpdates, MaxFailures                                        int
+	MinFreeSpaceMB, MaxUpdates, MaxFailures                        int
 	Parallel, PullParallel, DeployParallel, Keep, RetentionDays    int
 	Quiet, JSON, Verbose, NoColor, Prune, BlockUnhealthy, Force    bool
 	MinAge, Cooldown, Stabilize, Timeout, HealthTimeout, Interval  time.Duration
@@ -37,7 +37,7 @@ func (o Options) Runtime() Runtime {
 		return limit
 	}
 	r := Runtime{Mode: "live", Cache: o["CACHE_LOCATION"], MetricsFile: o["METRICS_FILE"], LogFile: o["LOG_FILE"], LogFormat: o["LOG_FORMAT"], LogLevel: o["LOG_LEVEL"],
-		Parallel: limit, PullParallel: capFor("PULL_PARALLEL"), DeployParallel: capFor("DEPLOY_PARALLEL"), Keep: n("KEEP_PREVIOUS_IMAGES"), RetentionDays: n("IMAGE_RETENTION_DAYS"),
+		MinFreeSpaceMB: n("MIN_FREE_SPACE_MB"), Parallel: limit, PullParallel: capFor("PULL_PARALLEL"), DeployParallel: capFor("DEPLOY_PARALLEL"), Keep: n("KEEP_PREVIOUS_IMAGES"), RetentionDays: n("IMAGE_RETENTION_DAYS"),
 		Quiet: True(o["QUIET"]), JSON: True(o["JSON"]), Verbose: True(o["VERBOSE"]), NoColor: True(o["NO_COLOR"]), Prune: True(o["PRUNE_IMAGES"]), BlockUnhealthy: True(o["BLOCK_UNHEALTHY"]), Force: True(o["FORCE"]),
 		MinAge: d("MIN_AGE"), Cooldown: d("COOLDOWN"), Stabilize: d("HEALTHCHECK_STABILIZE"), Timeout: o.Seconds("OPERATION_TIMEOUT"), HealthTimeout: o.Seconds("HEALTHCHECK_TIMEOUT"), Interval: o.Seconds("HEALTHCHECK_INTERVAL")}
 	for _, k := range modes {
@@ -61,7 +61,7 @@ func (o Options) Runtime() Runtime {
 	return r
 }
 
-var modes = strings.Fields("CRON LIST UPDATE CHECK_CONFIG DOCTOR EXPLAIN SHOW_CONFIG HISTORY CHECK ROLLBACK RETRY TEST_NOTIFY PENDING RETRY_NOTIFY")
+var modes = strings.Fields("CRON LIST UPDATE CHECK_CONFIG DOCTOR EXPLAIN SHOW_CONFIG HISTORY CHECK HOLD UNHOLD ROLLBACK RETRY TEST_NOTIFY PENDING RETRY_NOTIFY")
 var target = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
 func validateModes(f Options) error {
@@ -77,6 +77,19 @@ func validateModes(f Options) error {
 	r := f.Runtime()
 	if r.Quiet && (r.Verbose || r.JSON) {
 		return errors.New("--quiet conflicts with --verbose and --json")
+	}
+	if r.Mode == "hold" {
+		d, err := time.ParseDuration(f["FOR"])
+		if err != nil || d <= 0 || d > 365*24*time.Hour {
+			return errors.New("--hold requires --for with a positive duration up to 8760h")
+		}
+	} else if f["FOR"] != "" {
+		return errors.New("--for requires --hold")
+	}
+	if r.Mode == "hold" || r.Mode == "unhold" {
+		if f["DRY_RUN"] != "" || f["ONLY"] != "" || f["EXCLUDE"] != "" || !(target.MatchString(r.Target) || target.MatchString("project/"+r.Target)) {
+			return errors.New("specify one service or project/service without filters or --dry-run")
+		}
 	}
 	if r.Mode == "retry" || r.Mode == "rollback" {
 		if !target.MatchString(r.Target) || f["ONLY"] != "" || f["EXCLUDE"] != "" {

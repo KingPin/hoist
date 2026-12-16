@@ -12,6 +12,11 @@
 # PULL_PARALLEL=0
 # DEPLOY_PARALLEL=0
 
+# v2.1+ only. Upgrade every binary using this file before enabling new settings.
+# Minimum free MB on the local Docker data filesystem before each pull.
+# Zero disables the check. Run --doctor to verify access to DockerRootDir.
+# MIN_FREE_SPACE_MB=2048
+
 # Optional live run limits, both disabled at zero. Reserve whole update groups.
 # MAX_UPDATES_PER_RUN=5
 # Stop after this many consecutive deployment failures. Serializes deployments.

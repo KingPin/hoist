@@ -46,6 +46,7 @@ func (c Client) compose(ctx context.Context, s Service, img string, cmd ...strin
 
 // Do not echo malformed config, credentials or arbitrary label values in history.
 var printableImage = regexp.MustCompile(`^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9._/-]+(:[a-zA-Z0-9._-]+)?(@sha256:[0-9a-f]{64})?$`)
+var composeVersion = regexp.MustCompile(`^v?[0-9]+[.][0-9]+[.][0-9]+$`)
 var configHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func imageDescription(ref string) string {
@@ -73,10 +74,19 @@ func (c Client) checkConfig(ctx context.Context, s Service) error {
 		return errors.New("running container has no Compose configuration hash")
 	}
 	if parts[1] != running {
+		msg := "Compose configuration hash mismatch"
 		if configHash.MatchString(parts[1]) && configHash.MatchString(running) {
-			return fmt.Errorf("Compose configuration hash mismatch (running %.12s, resolved %.12s), check files, environment and Compose version", running, parts[1])
+			msg += fmt.Sprintf(" (running %.12s, resolved %.12s)", running, parts[1])
 		}
-		return errors.New("Compose configuration hash mismatch, check files, environment and Compose version")
+		if previous := s.Labels[compose+"version"]; composeVersion.MatchString(previous) {
+			if output, err := c.command(ctx, "", nil, "compose", "version", "--short"); err == nil {
+				current := strings.TrimSpace(string(output))
+				if composeVersion.MatchString(current) && strings.TrimPrefix(current, "v") != strings.TrimPrefix(previous, "v") {
+					msg += fmt.Sprintf(". Created with Compose %s, now using %s", previous, current)
+				}
+			}
+		}
+		return errors.New(msg + ". Compare docker compose config --hash using the original files, environment and Compose version. Restore those inputs or redeploy the intended configuration")
 	}
 	return nil
 }
@@ -153,7 +163,7 @@ func (c Client) matchImage(ctx context.Context, s *Service, cache composeCache) 
 	}
 	svc, ok := config.Services[s.Name]
 	if !ok {
-		return errors.New("service absent from resolved Compose configuration, check files and profiles")
+		return errors.New("service absent from resolved Compose configuration. Run docker compose config --services with the original files and profiles, then restore the missing service or profile")
 	}
 	if svc.Image == "" {
 		if svc.Build != nil {
@@ -162,7 +172,7 @@ func (c Client) matchImage(ctx context.Context, s *Service, cache composeCache) 
 		return errors.New("resolved Compose service has no image or build")
 	}
 	if svc.Image != s.Image {
-		return fmt.Errorf("Compose image mismatch (tracked %s, resolved %s), check files and environment", imageDescription(s.Image), imageDescription(svc.Image))
+		return fmt.Errorf("Compose image mismatch (tracked %s, resolved %s). Run docker compose config --images with the original files and environment. Restore the tracked image or redeploy the intended reference", imageDescription(s.Image), imageDescription(svc.Image))
 	}
 	s.Platform = svc.Platform
 	return nil

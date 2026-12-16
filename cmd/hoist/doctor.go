@@ -154,6 +154,13 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 		return findings, result
 	}
 	add("daemon", "ok", d.Version+" "+d.Platform)
+	if client.MinFreeSpaceMB > 0 {
+		if err := client.CheckSpace(ctx); err != nil {
+			add("disk", "error", err.Error())
+		} else {
+			add("disk", "ok", fmt.Sprintf("at least %d MB available", client.MinFreeSpaceMB))
+		}
+	}
 	services, err := client.Discover(ctx)
 	if err != nil {
 		add("discovery", "error", err.Error())
@@ -192,6 +199,9 @@ func doctor(ctx context.Context, client docker.Client, o config.Options) ([]Find
 			}
 		case p.Status != "":
 			row.Preflight = human(string(p.Status))
+			if !p.HoldUntil.IsZero() {
+				notes = append(notes, "temporary hold until "+p.HoldUntil.Format(time.RFC3339))
+			}
 			if p.Status == engine.GroupAborted {
 				status = "warning"
 			}

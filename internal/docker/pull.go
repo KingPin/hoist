@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 func (c Client) inspectImage(ctx context.Context, ref, platform string) (Image, error) {
@@ -133,9 +135,41 @@ func registryArgs(authfile string) ([]string, func(), error) {
 	return []string{"--config", dir}, cleanup, nil
 }
 
+var ErrDiskSpace = errors.New("Docker free space check failed")
+
+func (c Client) CheckSpace(ctx context.Context) error {
+	if c.MinFreeSpaceMB == 0 {
+		return nil
+	}
+	endpoint, err := c.command(ctx, "", nil, "context", "inspect", "--format", `{{(index .Endpoints "docker").Host}}`)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(endpoint)), "unix:///") {
+		return errors.New("MIN_FREE_SPACE_MB requires a local Docker socket")
+	}
+	root, err := c.command(ctx, "", nil, "info", "--format", "{{.DockerRootDir}}")
+	if err != nil {
+		return err
+	}
+	dir := strings.TrimSpace(string(root))
+	var fs syscall.Statfs_t
+	if !filepath.IsAbs(dir) || syscall.Statfs(dir, &fs) != nil || fs.Bsize <= 0 {
+		return errors.New("cannot measure Docker free space, check access to DockerRootDir")
+	}
+	free := uint64(fs.Bavail) * uint64(fs.Bsize) / 1_000_000
+	if free < uint64(c.MinFreeSpaceMB) {
+		return fmt.Errorf("Docker free space %d MB below minimum %d MB, free space before retrying", free, c.MinFreeSpaceMB)
+	}
+	return nil
+}
+
 func (c Client) Pull(ctx context.Context, s Service, authfile string) (Image, error) {
 	if !s.prepared {
 		return Image{}, errors.New("pull requires preflight")
+	}
+	if err := c.CheckSpace(ctx); err != nil {
+		return Image{}, fmt.Errorf("%w: %w", ErrDiskSpace, err)
 	}
 	args, cleanup, err := registryArgs(authfile)
 	if err != nil {

@@ -46,3 +46,35 @@ esac`)
 		t.Fatal("accepted changed pin")
 	}
 }
+
+func TestDiskGuard(t *testing.T) {
+	c := fake(t, `
+case "$*" in
+ "context inspect "*) echo "$ENDPOINT";;
+ "info "*) echo "$ROOT";;
+ "pull "*) echo 'Digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';;
+ "image inspect "*) echo '[{"Id":"new"}]';;
+ *) exit 1;;
+esac`)
+	s := service(t)
+	s.prepared = true
+	t.Setenv("ROOT", s.WorkDir)
+	t.Setenv("ENDPOINT", "ssh://remote")
+	c.MinFreeSpaceMB = 1
+	if _, err := c.Pull(context.Background(), s, ""); err == nil || !strings.Contains(err.Error(), "local Docker socket") {
+		t.Fatal(err)
+	}
+	t.Setenv("ENDPOINT", "unix:///var/run/docker.sock")
+	c.MinFreeSpaceMB = 2147483647
+	if _, err := c.Pull(context.Background(), s, ""); err == nil || !strings.Contains(err.Error(), "free space") {
+		t.Fatal(err)
+	}
+	c.MinFreeSpaceMB = 1
+	if _, err := c.Pull(context.Background(), s, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROOT", s.WorkDir+"/missing")
+	if _, err := c.Pull(context.Background(), s, ""); err == nil {
+		t.Fatal("unchecked filesystem")
+	}
+}

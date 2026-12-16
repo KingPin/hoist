@@ -6,6 +6,8 @@ printf -v new 'sha256:%064d' 2
 case "$*" in
     ps*) [[ -z "${FAIL_PS:-}" ]] || exit 1; echo web ;;
     "context show") echo default ;;
+    "context inspect --format "*) echo unix:///var/run/docker.sock ;;
+    "info --format {{.DockerRootDir}}") echo "$HOME" ;;
     "version --format "*) echo "29.0 linux/amd64" ;;
     "compose version --short") echo "2.40.0" ;;
     "inspect web")

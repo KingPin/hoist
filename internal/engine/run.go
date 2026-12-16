@@ -217,6 +217,11 @@ func Run(ctx context.Context, c client, o config.Options, observers ...func(Prog
 				done()
 				cache[key] = v
 			}
+			if errors.Is(v.err, docker.ErrDiskSpace) {
+				r.Checked = false
+				r.block(v.err)
+				continue
+			}
 			if v.err != nil {
 				r.fail(v.err)
 				continue
