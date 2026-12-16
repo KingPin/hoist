@@ -2,9 +2,9 @@
 
 Hoist checks running Docker Compose services for newer images. Use labels to choose which services can update automatically and which should only send notifications. Hoist treats replicas as one service and checks the running configuration against Compose before deployment.
 
-**[Go v2.0.0](https://github.com/KingPin/hoist/releases/tag/v2.0.0) is the stable release.** The installer selects Go by default. Bash v1 users must [migrate explicitly](docs/v2-operations.md#try-v2-alongside-v1). To keep using Bash, follow the [v1.9.2 guide](docs/v1-bash.md).
+**[Go v2.1.0](https://github.com/KingPin/hoist/releases/tag/v2.1.0) is the stable release.** The installer selects Go by default. Bash v1 users must [migrate explicitly](docs/v2-operations.md#try-v2-alongside-v1). To keep using Bash, follow the [v1.9.2 guide](docs/v1-bash.md).
 
-**Building from source?** The [v2.1 upgrade guide](docs/v2-operations.md#upgrading-to-v21) covers temporary service holds, disk checks, deployment limits and shared release alerts. Upgrade every binary that reads a shared config before enabling new keys.
+**Upgrading from v2.0?** The [v2.1 upgrade guide](docs/v2-operations.md#upgrading-to-v21) covers temporary service holds, disk checks, deployment limits and shared release alerts. Upgrade every binary that reads a shared config before enabling new keys.
 
 ## Install Hoist v2
 
@@ -15,14 +15,14 @@ If you already run Hoist on a schedule, [rehearse the migration](docs/v2-operati
 Download and review the pinned installer.
 
 ```sh
-curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.0.0/install.sh
+curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.1.0/install.sh
 less install.sh
 ```
 
 Install the pinned release without changing schedules.
 
 ```sh
-HOIST_VERSION=v2.0.0 HOIST_NONINTERACTIVE=1 bash install.sh
+HOIST_VERSION=v2.1.0 HOIST_NONINTERACTIVE=1 bash install.sh
 hoist --version
 ```
 
