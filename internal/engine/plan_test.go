@@ -1,8 +1,8 @@
 package engine
 
 import (
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/docker"
 	"testing"
 	"time"
 )

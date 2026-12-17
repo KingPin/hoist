@@ -16,3 +16,14 @@ func TestModes(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedUpdate(t *testing.T) {
+	old := upgrade
+	defer func() { upgrade = old }()
+	upgrade = "brew upgrade hoist"
+	for _, args := range [][]string{{"--update", "--force"}, {"--update", "--dry-run"}} {
+		if got := run(context.Background(), args); got != 1 {
+			t.Fatalf("%v: exit %d", args, got)
+		}
+	}
+}

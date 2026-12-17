@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
-	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/state"
+	"github.com/KingPin/hoist/v2/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/state"
 	"os"
 	"path/filepath"
 	"testing"

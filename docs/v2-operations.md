@@ -166,10 +166,10 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 "$preview/hoist" --check-config --config "$preview/hoist.conf"
 ```
 
-For a published release, use the v2-aware installer from this checkout. The example pins Hoist v2.2.0.
+For a published release, use the v2-aware installer from this checkout. The example pins Hoist v2.2.1.
 
 ```bash
-HOIST_VERSION=v2.2.0 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.2.1 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```

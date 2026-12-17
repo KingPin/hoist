@@ -9,18 +9,28 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/engine"
-	"github.com/KingPin/hoist/internal/notify"
-	"github.com/KingPin/hoist/internal/scheduler"
-	"github.com/KingPin/hoist/internal/selfupdate"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/engine"
+	"github.com/KingPin/hoist/v2/internal/notify"
+	"github.com/KingPin/hoist/v2/internal/scheduler"
+	"github.com/KingPin/hoist/v2/internal/selfupdate"
 )
 
-var version = "2.2.0"
+var version = "2.2.1"
+
+// Distribution builds set this with -X. Versioned go install builds carry module metadata.
+var upgrade string
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok && upgrade == "" && info.Main.Path == "github.com/KingPin/hoist/v2" && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		upgrade = "go install github.com/KingPin/hoist/v2/cmd/hoist@latest"
+	}
+}
 
 const usage = `hoist — update or notify about Compose services selected by labels
 
@@ -147,6 +157,9 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 			}
 		}
 	case "update":
+		if upgrade != "" {
+			return fmt.Errorf("package-managed installation, upgrade with %s", upgrade)
+		}
 		if opts["DRY_RUN"] != "" {
 			fmt.Println("[dry-run] would check for a verified release and replace the executable")
 			return nil
@@ -217,7 +230,9 @@ func execute(ctx context.Context, client docker.Client, opts config.Options) err
 	}
 	live := cfg.Mode == "live"
 	if live || cfg.Mode == "update" {
-		err = selfupdate.Check(ctx, opts, version, !live, cfg.Force, opts["FORCE_UPDATE_CHECK"] != "")
+		if upgrade == "" {
+			err = selfupdate.Check(ctx, opts, version, !live, cfg.Force, opts["FORCE_UPDATE_CHECK"] != "")
+		}
 		if !live {
 			return err
 		}

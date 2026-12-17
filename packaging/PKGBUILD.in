@@ -1,0 +1,21 @@
+pkgname=hoist-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Check and update labelled Docker Compose services'
+arch=('x86_64' 'aarch64')
+url='https://github.com/KingPin/hoist'
+license=('MIT')
+depends=('docker' 'docker-compose')
+provides=("hoist=$pkgver")
+conflicts=('hoist')
+options=('!strip')
+source_x86_64=("$url/releases/download/v$pkgver/hoist-$pkgver-arch-amd64.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/hoist-$pkgver-arch-arm64.tar.gz")
+sha256sums_x86_64=('@AMD64@')
+sha256sums_aarch64=('@ARM64@')
+
+package() {
+  install -Dm755 hoist "$pkgdir/usr/bin/hoist"
+  install -Dm644 hoist.conf.example "$pkgdir/usr/share/doc/hoist/hoist.conf.example"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

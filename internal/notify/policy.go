@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
+	"github.com/KingPin/hoist/v2/internal/config"
 )
 
 type policy struct {

@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/notify"
-	"github.com/KingPin/hoist/internal/semver"
-	"github.com/KingPin/hoist/internal/state"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/notify"
+	"github.com/KingPin/hoist/v2/internal/semver"
+	"github.com/KingPin/hoist/v2/internal/state"
 )
 
 type client interface {

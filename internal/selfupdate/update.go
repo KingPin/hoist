@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/notify"
-	"github.com/KingPin/hoist/internal/semver"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/notify"
+	"github.com/KingPin/hoist/v2/internal/semver"
 )
 
 const repo = "KingPin/hoist"
@@ -206,7 +206,7 @@ func install(ctx context.Context, bin, version string) error {
 		return err
 	}
 	build, err := buildinfo.ReadFile(f.Name())
-	if err != nil || build.Path != "github.com/"+repo+"/cmd/hoist" {
+	if err != nil || (build.Path != "github.com/"+repo+"/cmd/hoist" && build.Path != "github.com/"+repo+"/v2/cmd/hoist") {
 		return errors.New("invalid release target")
 	}
 	settings := map[string]string{}
