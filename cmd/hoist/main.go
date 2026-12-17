@@ -20,7 +20,7 @@ import (
 	"github.com/KingPin/hoist/internal/selfupdate"
 )
 
-var version = "2.1.0"
+var version = "2.2.0"
 
 const usage = `hoist — update or notify about Compose services selected by labels
 
@@ -49,7 +49,7 @@ const usage = `hoist — update or notify about Compose services selected by lab
   --exclude A,B         Exclude named containers (wins over --only)
   --parallel N          Limit concurrent workers (0 or 1 runs serially)
   --verbose             Show timings, lookup methods and slow operations
-  --update [--force]    Install a verified Hoist release
+  --update [--force]    Show release notes and install a verified Hoist release
   --force-update-check  Ignore the release cache this run
   --cron [install|remove|print|status]
     --scope user|system --backend cron|systemd --schedule EXPR

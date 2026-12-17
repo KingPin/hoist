@@ -166,10 +166,10 @@ printf '\nUPDATE_CHECK=off\nPRUNE_IMAGES=false\n' >> "$preview/hoist.conf"
 "$preview/hoist" --check-config --config "$preview/hoist.conf"
 ```
 
-For a published release, use the v2-aware installer from this checkout. The example pins Hoist v2.1.0.
+For a published release, use the v2-aware installer from this checkout. The example pins Hoist v2.2.0.
 
 ```bash
-HOIST_VERSION=v2.1.0 HOIST_NONINTERACTIVE=1 \
+HOIST_VERSION=v2.2.0 HOIST_NONINTERACTIVE=1 \
   INSTALL_DIR="$HOME/.local/hoist-v2/bin" CONFIG_DIR="$HOME/.config/hoist-v2" \
   bash ./install.sh
 ```
@@ -241,6 +241,8 @@ Rollups use the global destination for listed channels when configured. Discord 
 When configured, Healthchecks.io receives a start ping and a success or failure ping for a live run inside the maintenance window. Outside that window, Hoist skips service updates and sends only a success ping. Delivery failures are reported separately from deployment status.
 
 Hoist release checks happen before the maintenance window check, so the window does not prevent an unattended executable replacement. `UPDATE_CHECK=notify` checks the latest GitHub release and announces newer versions through configured Discord, Slack and generic webhooks. `update` also allows unattended replacement. The default check cache lasts six hours. `--force-update-check` refreshes it and `--update` explicitly checks for an upgrade. Use a pinned installer tag to select a prerelease.
+
+Before asking for confirmation, `hoist --update` shows full notes for the three newest stable releases since your installed version, then titles for earlier releases in that range, newest first. `--update --force` shows the same notes and skips confirmation. If GitHub history is unavailable, the update can still proceed.
 
 ## Downgrade
 
