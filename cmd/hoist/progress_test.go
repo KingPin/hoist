@@ -2,8 +2,8 @@ package main
 
 import (
 	"bytes"
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/engine"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/engine"
 	"strings"
 	"testing"
 	"time"

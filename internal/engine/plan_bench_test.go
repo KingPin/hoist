@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/docker"
 )
 
 func BenchmarkFleetPlan(b *testing.B) {

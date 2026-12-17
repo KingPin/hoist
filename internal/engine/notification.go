@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/docker"
 )
 
 // External messages must not include interpolated Compose values, local paths,

@@ -1,4 +1,4 @@
-module github.com/KingPin/hoist
+module github.com/KingPin/hoist/v2
 
 go 1.23
 

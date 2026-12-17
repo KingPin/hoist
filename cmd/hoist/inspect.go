@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/engine"
-	"github.com/KingPin/hoist/internal/notify"
-	"github.com/KingPin/hoist/internal/state"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/engine"
+	"github.com/KingPin/hoist/v2/internal/notify"
+	"github.com/KingPin/hoist/v2/internal/state"
 )
 
 func (u *output) inspect(ctx context.Context, c docker.Client, o config.Options) error {

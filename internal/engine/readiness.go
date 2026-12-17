@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/KingPin/hoist/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/docker"
 )
 
 type preflightClient interface {

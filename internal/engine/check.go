@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/state"
+	"github.com/KingPin/hoist/v2/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/state"
 )
 
 // Check compares registry metadata in plan order without using the live update path.

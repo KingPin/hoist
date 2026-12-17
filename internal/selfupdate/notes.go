@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/KingPin/hoist/internal/semver"
+	"github.com/KingPin/hoist/v2/internal/semver"
 )
 
 const releasesURL = "https://api.github.com/repos/" + repo + "/releases"

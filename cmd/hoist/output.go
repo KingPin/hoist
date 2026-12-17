@@ -14,9 +14,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/engine"
-	"github.com/KingPin/hoist/internal/notify"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/engine"
+	"github.com/KingPin/hoist/v2/internal/notify"
 )
 
 type serviceView struct {

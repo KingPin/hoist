@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/KingPin/hoist/internal/state"
+	"github.com/KingPin/hoist/v2/internal/state"
 )
 
 func (o Options) resolveCache(uid int) error {

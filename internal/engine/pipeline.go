@@ -4,7 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/KingPin/hoist/internal/config"
+	"github.com/KingPin/hoist/v2/internal/config"
 )
 
 // Keep pulls for each image together. A deployment group becomes runnable as

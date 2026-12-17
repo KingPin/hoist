@@ -12,12 +12,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/KingPin/hoist/internal/config"
-	"github.com/KingPin/hoist/internal/docker"
-	"github.com/KingPin/hoist/internal/engine"
-	"github.com/KingPin/hoist/internal/notify"
-	"github.com/KingPin/hoist/internal/scheduler"
-	"github.com/KingPin/hoist/internal/selfupdate"
+	"github.com/KingPin/hoist/v2/internal/config"
+	"github.com/KingPin/hoist/v2/internal/docker"
+	"github.com/KingPin/hoist/v2/internal/engine"
+	"github.com/KingPin/hoist/v2/internal/notify"
+	"github.com/KingPin/hoist/v2/internal/scheduler"
+	"github.com/KingPin/hoist/v2/internal/selfupdate"
 )
 
 var version = "2.2.0"
