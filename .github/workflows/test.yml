@@ -27,6 +27,13 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/hoist" ./cmd/hoist
           HOIST_BIN="$RUNNER_TEMP/hoist" tests/bats/bin/bats tests/cli.bats tests/install.bats tests/rc2.bats
+      - name: Smoke test Linux packages
+        run: |
+          tag=$("$RUNNER_TEMP/hoist" --version | cut -d' ' -f2)
+          bash packaging/build-linux.sh "$tag"
+          dpkg-deb -x dist/*-amd64.deb "$RUNNER_TEMP/pkg"
+          "$RUNNER_TEMP/pkg/usr/bin/hoist" --version
+          test "$(dpkg-deb -f dist/*-arm64.deb Architecture)" = arm64
       - name: Fuzz parsers and label precedence
         run: |
           for pkg in config scheduler semver engine; do

@@ -57,6 +57,9 @@ jobs:
           output-file: hoist.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - name: Build Linux packages and Arch recipe
+        if: startsWith(github.ref_name, 'v2.') && !contains(github.ref_name, '-')
+        run: bash packaging/build-linux.sh "$GITHUB_REF_NAME"
       - name: Verify SBOM and checksum every release file
         run: |
           if [[ $GITHUB_REF_NAME == v2.* ]]; then

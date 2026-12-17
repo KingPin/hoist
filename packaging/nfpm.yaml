@@ -1,0 +1,15 @@
+name: hoist
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+maintainer: KingPin <KingPin@users.noreply.github.com>
+description: Check and update labelled Docker Compose services
+homepage: https://github.com/KingPin/hoist
+license: MIT
+contents:
+  - src: ${STAGE}/hoist
+    dst: /usr/bin/hoist
+  - src: hoist.conf.example
+    dst: /usr/share/doc/hoist/hoist.conf.example
+  - src: LICENSE
+    dst: /usr/share/licenses/hoist/LICENSE
