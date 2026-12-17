@@ -13,11 +13,23 @@ jobs:
     uses: ./.github/workflows/test.yml
   package:
     needs: test
+    outputs:
+      title: ${{ steps.title.outputs.title }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Read the release title from the tag
+        id: title
+        run: |
+          title=$(git for-each-ref --format='%(subject)' "$GITHUB_REF")
+          summary=${title#"$GITHUB_REF_NAME — "}
+          if [[ $summary == "$title" || ! $summary =~ [[:alpha:]] ]]; then
+            echo "::error::Use an annotated tag with a title like '$GITHUB_REF_NAME — Temporary holds and deployment limits'"
+            exit 1
+          fi
+          echo "title=$title" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -84,8 +96,9 @@ jobs:
           create-storage-record: false
       - name: Publish assets
         env:
+          RELEASE_TITLE: ${{ needs.package.outputs.title }}
           GH_TOKEN: ${{ github.token }}
         run: |
           options=()
           if [[ $GITHUB_REF_NAME == v2.* ]]; then options+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${options[@]}" dist/*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TITLE" --generate-notes "${options[@]}" dist/*

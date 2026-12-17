@@ -61,23 +61,21 @@ func check(ctx context.Context, cfg config.Options, version string, explicit, fo
 	if seconds, err := strconv.Atoi(cfg["UPDATE_CHECK_CACHE_TTL"]); err == nil {
 		ttl = time.Duration(seconds) * time.Second
 	}
+	var latest release
 	age := time.Since(c.Checked)
 	if explicit || refresh || age < 0 || age >= ttl || !semver.Valid(c.Version) {
 		timeout := 5 * time.Second
 		if explicit {
 			timeout = 15 * time.Second
 		}
-		raw, err := download(ctx, "https://api.github.com/repos/"+repo+"/releases/latest", timeout, 2<<20)
+		raw, err := download(ctx, releasesURL+"/latest", timeout, 2<<20)
 		if err != nil {
 			return err
 		}
-		var release struct {
-			Tag string `json:"tag_name"`
-		}
-		if json.Unmarshal(raw, &release) != nil || !strings.HasPrefix(release.Tag, "v") || !semver.Valid(release.Tag) {
+		if json.Unmarshal(raw, &latest) != nil || !strings.HasPrefix(latest.Tag, "v") || !semver.Valid(latest.Tag) {
 			return errors.New("invalid release tag")
 		}
-		c.Version = strings.TrimPrefix(release.Tag, "v")
+		c.Version = strings.TrimPrefix(latest.Tag, "v")
 		c.Checked = time.Now()
 	}
 	current := strings.TrimPrefix(version, "v")
@@ -106,6 +104,9 @@ func check(ctx context.Context, cfg config.Options, version string, explicit, fo
 	}
 	if !explicit && cfg["UPDATE_CHECK"] != "update" {
 		return alert
+	}
+	if explicit && newer {
+		printNotes(ctx, os.Stdout, current, latest)
 	}
 	if explicit && !force {
 		fmt.Printf("Install Hoist v%s? [y/N] ", c.Version)
