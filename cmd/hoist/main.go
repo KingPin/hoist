@@ -21,7 +21,7 @@ import (
 	"github.com/KingPin/hoist/v2/internal/selfupdate"
 )
 
-var version = "2.2.0"
+var version = "2.2.1"
 
 // Distribution builds set this with -X. Versioned go install builds carry module metadata.
 var upgrade string

@@ -2,29 +2,46 @@
 
 Hoist checks running Docker Compose services for newer images. Use labels to choose which services can update automatically and which should only send notifications. Hoist treats replicas as one service and checks the running configuration against Compose before deployment.
 
-**[Go v2.2.0](https://github.com/KingPin/hoist/releases/tag/v2.2.0) is the stable release.** The installer selects Go by default. Bash v1 users must [migrate explicitly](docs/v2-operations.md#try-v2-alongside-v1). To keep using Bash, follow the [v1.9.2 guide](docs/v1-bash.md).
+**[Go v2.2.1](https://github.com/KingPin/hoist/releases/tag/v2.2.1) is the stable release.** The installer selects Go by default. Bash v1 users must [migrate explicitly](docs/v2-operations.md#try-v2-alongside-v1). To keep using Bash, follow the [v1.9.2 guide](docs/v1-bash.md).
 
-**New in v2.2.0** — Starting with this version, `hoist --update` shows the three newest release notes and titles for older releases since your installed version.
-
-**Upgrading from v2.0?** The [v2.1 upgrade guide](docs/v2-operations.md#upgrading-to-v21) covers temporary service holds, disk checks, deployment limits and shared release alerts. Upgrade every binary that reads a shared config before enabling new keys.
+**New in v2.2.1** — Install with Go, Homebrew or a Linux package. Standalone installations keep the built-in updater.
 
 ## Install Hoist v2
 
-Use Linux or macOS on amd64 or arm64 with the Docker CLI, the Compose plugin and access to the intended daemon. The installer needs Bash, curl and either sha256sum or shasum. Building from source requires Go 1.23 or newer.
+Hoist requires Linux or macOS on amd64 or arm64, the Docker CLI, the Compose plugin and access to the intended daemon. Choose one installation method. When switching methods, check `type -a hoist` and existing schedules. An older `/usr/local/bin/hoist` can still take precedence over `/usr/bin/hoist`. Run `hoist --doctor` before resuming scheduled jobs.
+
+### Package managers
+
+| Method | Install |
+| --- | --- |
+| Go 1.23+ | `go install github.com/KingPin/hoist/v2/cmd/hoist@latest` |
+| Homebrew | `brew install kingpin/tap/hoist` |
+| Debian or Ubuntu | `sudo apt install ./hoist-2.2.1-amd64.deb` |
+| Fedora or compatible | `sudo dnf install ./hoist-2.2.1-amd64.rpm` |
+
+Download the appropriate [release file](https://github.com/KingPin/hoist/releases/tag/v2.2.1) first for APT or DNF. Substitute `arm64` on ARM. Follow [release verification](docs/verification.md) with the package filename. On Arch, download and review the release's `PKGBUILD`, then run `makepkg -si` in its directory as a regular user.
+
+These installations leave your configuration and schedules alone. Linux packages include `/usr/share/doc/hoist/hoist.conf.example`. For a new setup, copy the [example](hoist.conf.example) to `/etc/hoist/hoist.conf` with mode 0600, owned by the account running Hoist. You can also use `--config PATH`.
+
+Package builds skip built-in Hoist release checks and replacement, including `UPDATE_CHECK=update`. To upgrade, repeat the Go command, run `brew upgrade hoist`, or install the next package file. Local APT and DNF installs do not add a repository.
+
+### Standalone installer
+
+The installer needs Bash, curl and either sha256sum or shasum.
 
 If you already run Hoist on a schedule, [rehearse the migration](docs/v2-operations.md) first. Replacing the executable also changes what the next scheduled job runs. The noninteractive option skips the scheduling prompt and leaves existing jobs in place.
 
 Download and review the pinned installer.
 
 ```sh
-curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.2.0/install.sh
+curl -fsSLo install.sh https://raw.githubusercontent.com/KingPin/hoist/v2.2.1/install.sh
 less install.sh
 ```
 
 Install the pinned release without changing schedules.
 
 ```sh
-HOIST_VERSION=v2.2.0 HOIST_NONINTERACTIVE=1 bash install.sh
+HOIST_VERSION=v2.2.1 HOIST_NONINTERACTIVE=1 bash install.sh
 hoist --version
 ```
 
