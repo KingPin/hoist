@@ -242,6 +242,8 @@ When configured, Healthchecks.io receives a start ping and a success or failure 
 
 Hoist release checks happen before the maintenance window check, so the window does not prevent an unattended executable replacement. `UPDATE_CHECK=notify` checks the latest GitHub release and announces newer versions through configured Discord, Slack and generic webhooks. `update` also allows unattended replacement. The default check cache lasts six hours. `--force-update-check` refreshes it and `--update` explicitly checks for an upgrade. Use a pinned installer tag to select a prerelease.
 
+Before asking for confirmation, `hoist --update` shows full notes for the three newest stable releases since your installed version, then titles for earlier releases in that range, newest first. `--update --force` shows the same notes and skips confirmation. If GitHub history is unavailable, the update can still proceed.
+
 ## Downgrade
 
 Stop the v2 schedule and wait for active work to finish. Reconcile any interrupted service records and pending hooks before restarting v1. Restore the saved executable, original v1 config and scheduler files together. Confirm `hoist --version`, the Docker target and the selected account before enabling exactly one schedule. Keep v2 state for investigation. Switching binaries does not restore container images or application data, and separate v1 and v2 notification histories can cause repeat messages.
